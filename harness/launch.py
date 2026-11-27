@@ -246,6 +246,13 @@ def isolated_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     agent 因此写不进文件，白白烧掉一整轮预算（2026-11-26 09:51 实测，
     三题里两题的 A 臂零产出）。现在两份都调 `_populate_cwd()`。
     """
+    # /tmp/opbench-run 本身必须对 others 可进入（755）。它由 root 创建，
+    # 若 umask 是 027 就会是 750 root:root，臂用户连自己的 cwd 都 `cd` 不进去
+    # （2026-11-27 实测：opb_c 进 arm-C/... 报 Permission denied，
+    #  于是 claude 的 cwd 退化成 /home/opb_c，--plugin-dir 也解析成不存在的路径）。
+    os.makedirs(ISOLATED_ROOT, exist_ok=True)
+    os.chmod(ISOLATED_ROOT, 0o755)
+
     if dry_run:
         cwd = os.path.join(ISOLATED_ROOT, f"arm-{arm.upper()}", task_id, "_dry-run")
         os.makedirs(cwd, exist_ok=True)
@@ -670,11 +677,15 @@ def run_one(task_id: str, arm: str, budget_s: int,
                 record["device"] = int(pinned)
                 record["pinned"] = True
                 record["gpu_visible_env"] = os.environ.get("CUDA_VISIBLE_DEVICES")
-                record["sclk_mhz"] = dcu.ramp_to_work_clock()
+                # 必须把卡号传给 ramp：不给时 torch 用 0 号卡，一臂一卡三并行
+                # 会把三次 ramp 全打在卡 0 上（实测 2026-11-27）。
+                record["sclk_mhz"] = dcu.ramp_to_work_clock(device=int(pinned))
                 record["status"], record["exit_code"], record["wall_time_s"] = _execute(
                     cwd, prompt, arm, budget_s, max_usd, record,
                     plugin_dir=plugin_dir, device=device,
                 )
+                # 结束时钟只读本臂这张卡（读整机会被空闲卡拉低）。
+                record["sclk_end_mhz"] = dcu.sclk_of_device(int(pinned))
         else:
             # 串行模式：等锁 + 挑空闲卡（原逻辑）
             with dcu.gpu_lock(wait_s=900, poll_s=10) as lock:
@@ -692,17 +703,19 @@ def run_one(task_id: str, arm: str, budget_s: int,
                     return record
                 record["device"] = dev
                 record["gpu_visible_env"] = os.environ.get("HIP_VISIBLE_DEVICES")
-                record["sclk_mhz"] = dcu.ramp_to_work_clock()
+                record["sclk_mhz"] = dcu.ramp_to_work_clock(device=dev)
                 record["status"], record["exit_code"], record["wall_time_s"] = _execute(
                     cwd, prompt, arm, budget_s, max_usd, record,
                     plugin_dir=plugin_dir, device=device,
                 )
-            record["sclk_end_mhz"] = dcu.current_sclk()
+            record["sclk_end_mhz"] = dcu.sclk_of_device(dev)
     else:
         record["status"], record["exit_code"], record["wall_time_s"] = _execute(
             cwd, prompt, arm, budget_s, max_usd, record,
             plugin_dir=plugin_dir, device=device,
         )
+
+    enforce_loop_gate(arm, bool((defn.raw or {}).get("requires_loop")), cwd, record)
 
     record["artifacts"] = _collect_artifacts(cwd)
     _write_attempt_meta(cwd, record, prompt)
@@ -871,6 +884,10 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
     if _dev:
         env["HIP_VISIBLE_DEVICES"] = _dev
         env["CUDA_VISIBLE_DEVICES"] = _dev
+        # toolkit-skills 的 loop.py 按 OPS_GPU 选卡（优先级高于卡里的
+        # defaults.gpu）。不传的话 C 臂的实验会跑到卡里写死的那张卡上，
+        # 一臂一卡的绑定就失效了（实测 op-fused-add-rmsnorm 写死 gpu: 7）。
+        env["OPS_GPU"] = _dev
 
     prefix = _su_prefix(arm)
     if prefix:
@@ -884,14 +901,24 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
         _pin = ""
         if _dev:
             _pin = (f"export HIP_VISIBLE_DEVICES={_dev} "
-                    f"CUDA_VISIBLE_DEVICES={_dev} && ")
+                    f"CUDA_VISIBLE_DEVICES={_dev} OPS_GPU={_dev} && ")
         # 遥测那几个也得在子 shell 里再 export 一次（见上面 env.update 的说明）。
         _quiet = ("export CLAUDE_CODE_ENABLE_TELEMETRY=0 DISABLE_TELEMETRY=1 "
                   "DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1 "
                   "DISABLE_NON_ESSENTIAL_MODEL_CALLS=1 "
                   "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 && ")
+        # DTK/HIP 环境：容器把 PATH/LD_LIBRARY_PATH 放在 docker ENV 里，
+        # `su - user` 的登录 shell 会丢掉它们——臂用户 import torch 直接
+        # ImportError: libgalaxyhip.so.5（2026-11-27 实测），hy-smi 也不在 PATH。
+        # 不改 /etc/profile.d（那是全机持久配置），只在这个子 shell 里 source，
+        # 三臂拿到完全相同的 DTK 环境。
+        _dtk_env = os.environ.get("OPBENCH_DTK_ENV", "/opt/dtk/env.sh")
+        _dtk = (
+            f"if [ -r {_shq(_dtk_env)} ]; then . {_shq(_dtk_env)} >/dev/null 2>&1; fi; "
+            if _dtk_env else ""
+        )
         inner = (
-            f"cd {_shq(cwd)} && set -a && . {_shq(ENV_FILE)} && set +a && "
+            f"{_dtk}cd {_shq(cwd)} && set -a && . {_shq(ENV_FILE)} && set +a && "
             f"{_quiet}{_pin}"
             f"ANTHROPIC_BASE_URL=${{ANTHROPIC_BASE_URL%/}} && "
             f"{_quote_for_shell(cmd)}"
@@ -905,6 +932,7 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
     stderr_path = os.path.join(cwd, "_stderr.log")
     started = time.monotonic()
     timed_out = False
+    early_stop = False
     with open(stdout_path, "wb") as out, open(stderr_path, "wb") as err:
         proc = subprocess.Popen(
             argv,
@@ -920,9 +948,15 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
             proc.stdin.close()
         except (BrokenPipeError, OSError):
             pass
-        try:
-            proc.wait(timeout=budget_s)
-        except subprocess.TimeoutExpired:
+        # **轮询等，不再死等**：交付物写完就收工。死等 + 只在退出后看磁盘，
+        # 等于把"干完了还在做附加分析"的成果全丢掉（见本文件改动说明）。
+        _outcome = _wait_with_deliverable(proc, cwd, budget_s)
+        if _outcome == "delivered":
+            early_stop = True
+            _kill_tree(proc.pid)
+            proc.wait()
+            _kill_leftover_in_cwd(cwd)
+        elif _outcome == "timeout":
             timed_out = True
             # 杀不干净是实测踩过的坑：`su - opbench -c ...` 会在内部**再建一个
             # session**，所以 os.killpg(proc.pid) 只杀得掉 su 本身，
@@ -947,7 +981,23 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
         record["model_usage"] = parsed.get("modelUsage")
 
     sess = (parsed or {}).get("session_id")
+    record["early_stop"] = bool(early_stop)
+    if early_stop:
+        # 进程是我们自己杀的：rc 必然非 0、也没有收尾 JSON，都不能算臂的错。
+        # 交付物在就按完成算（token/轮次这类指标此时确实拿不到，record 里
+        # early_stop=true 让报告能把这批单元单独列出来，不混进效率均值）。
+        record["stop_reason"] = "delivered"
+        record["loop_evidence"] = _loop_evidence(cwd)
+        if _has_deliverable(cwd):
+            return "ok", proc.returncode, wall, sess
+        return "timeout", proc.returncode, wall, sess
     if timed_out:
+        # **超时不等于没成果**：先把磁盘上的交付物认下来。跑了几十分钟、
+        # bench_std.json 就躺在 results/ 里，却因为"进程是被超时杀掉的"
+        # 而整体作废——实测 2026-11-27 五个单元全栽在这，报告零数据。
+        if _has_deliverable(cwd):
+            record["status_note"] = "timeout_with_deliverable"
+            return "ok", proc.returncode, wall, sess
         return "timeout", proc.returncode, wall, sess
     if proc.returncode != 0:
         return "error", proc.returncode, wall, sess
@@ -973,6 +1023,120 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
     return "ok", proc.returncode, wall, sess
 
 
+def enforce_loop_gate(arm: str, requires_loop: bool, cwd: str, record: dict) -> dict:
+    """C 臂闭环硬门槛（业主 2026-11-27 裁定）。
+
+    背景：C 臂被测的是「toolkit-skills 这套知识层」，而它的设计前提就是
+    实验只经 `op-optimize` → `engine/loop.py` 走。实测这轮 C 臂只读了卡就
+    自己手搓测量，等于绕过了被测对象——那测出来的不是 skill 的能力。
+
+    所以：**任务在 definition.json 里声明 `requires_loop: true` 时**，C 臂
+    交付必须留下 `<卡>/runs/loop/*.jsonl`；没有就判 `invalid:no_loop_evidence`。
+
+    为什么做成按题声明、而不是全局硬判：有些题在仓库里根本没有语义相同的
+    可跑卡（历史例子：mhc-post、causal-conv1d 只有知识 yaml）。那些题硬判
+    会把"找不到卡"记成"skill 没用"，系统性低估 C 臂。声明制把选择权留在
+    实验设计侧，一次写清。
+
+    放在执行之后而不是 `_execute` 里：续跑可能有多轮，以磁盘事实为准。
+    """
+    if arm != "C" or not requires_loop:
+        return record
+    record["loop_evidence"] = _loop_evidence(cwd)
+    if not record["loop_evidence"] and str(record.get("status")) == "ok":
+        record["status"] = "invalid:no_loop_evidence"
+        record["note"] = ("C 臂交付里没有 runs/loop/*.jsonl："
+                          "没有按 op-optimize 入口运行 loop.py")
+    return record
+
+
+def _final_deliverable_files(cwd: str) -> list:
+    """**最终**交付物：题面点名的 bench_std.json 或 report.md。
+
+    和 `_has_deliverable` 的区别：那个问"它干了活没有"（任何 results/*.json
+    都算），这个问"它的结论数字写完了没有"。提前收工必须用后者——
+    实测 C 臂 21:11 先写 results/floor_analysis.json，21:20 才写
+    results/bench_std.json；按前者会在地板分析那一步就把它掐掉，
+    恰好掐掉唯一带数字的文件。
+
+    带一层子目录：实测 D 臂写到 scripts/results/bench_std.json。
+    """
+    import glob
+
+    got = []
+    for pat in ("results/bench_std.json", "*/results/bench_std.json",
+                "report.md", "*/report.md"):
+        got.extend(sorted(glob.glob(os.path.join(cwd, pat))))
+    return got
+
+
+def _has_final_deliverable(cwd: str) -> bool:
+    return bool(_final_deliverable_files(cwd))
+
+
+def _final_deliverable_sig(cwd: str):
+    """交付物的 (相对路径, 大小, mtime) 快照。用来判"还在改 vs 写完了"。"""
+    sig = []
+    for p in _final_deliverable_files(cwd):
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        sig.append((os.path.relpath(p, cwd), st.st_size, int(st.st_mtime)))
+    return tuple(sig)
+
+
+def _wait_with_deliverable(proc, cwd: str, budget_s: float,
+                           poll_s: float | None = None,
+                           grace_s: float | None = None) -> str:
+    """等子进程，但**交付物写完就收工**，不等满预算。
+
+    返回 "exited" / "timeout" / "delivered"。
+    "delivered" 时调用方负责杀进程树。
+
+    为什么必须提前停：agent 交出 bench_std.json 后通常继续做"地板分析 /
+    归因实验"，一直干到预算耗尽。原实现 `proc.wait(timeout=budget_s)` 只在
+    进程退出后看磁盘，于是这批成果被整体丢弃（见模块改动说明）。
+
+    grace_s 是**签名必须保持不变**的秒数：给臂一个"交完初版再改一版"的
+    窗口，同时不至于让它在交了之后无限续做。给 0 = 一看见就停（只给测试用）。
+    """
+    if poll_s is None:
+        poll_s = float(os.environ.get("OPBENCH_POLL_S") or 15.0)
+    if grace_s is None:
+        # **默认关闭**（早退不启用）。理由是过早收工会丢 token/轮次/成本：
+        # `--output-format json` 只在正常退出时落盘 usage，提前杀进程就只剩
+        # 一个交付物，效率那张表没法算。要快速迭代再显式打开：
+        #   OPBENCH_EARLY_STOP=1 OPBENCH_GRACE_S=180
+        if os.environ.get("OPBENCH_EARLY_STOP", "0") not in ("1", "true", "yes"):
+            grace_s = float("inf")
+        else:
+            grace_s = float(os.environ.get("OPBENCH_GRACE_S") or 180.0)
+
+    deadline = time.monotonic() + float(budget_s)
+    sig_prev = None
+    since = None
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return "timeout"
+        try:
+            proc.wait(timeout=min(poll_s, left))
+            return "exited"
+        except subprocess.TimeoutExpired:
+            pass
+        sig = _final_deliverable_sig(cwd)
+        now = time.monotonic()
+        if not sig:
+            sig_prev, since = None, None
+            continue
+        if sig != sig_prev:
+            sig_prev, since = sig, now
+            continue
+        if grace_s != float("inf") and now - since >= grace_s:
+            return "delivered"
+
+
 def _has_deliverable(cwd: str) -> bool:
     """有没有可评分的交付物：results/*.json 或 report.md。
 
@@ -983,6 +1147,11 @@ def _has_deliverable(cwd: str) -> bool:
     import glob
 
     if glob.glob(os.path.join(cwd, "results", "*.json")):
+        return True
+    # 一层子目录兜底：实测 D 臂把产物写在 scripts/results/bench_std.json。
+    # 只查 cwd/results/ 会把它判成"没交付"，而那是目录深度差异，不是质量差异——
+    # 用路径惩罚一条臂，测出来的就不是 skill 的效应。
+    if glob.glob(os.path.join(cwd, "*", "results", "*.json")):
         return True
     return os.path.isfile(os.path.join(cwd, "report.md"))
 

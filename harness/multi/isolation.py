@@ -42,6 +42,7 @@ from __future__ import annotations
 import os
 import pwd
 import shutil
+import signal
 import stat
 import subprocess
 
@@ -121,6 +122,46 @@ def claim_tree(arm: str, path: str) -> bool:
 
 def arm_root(arm: str) -> str:
     return os.path.join(ISOLATED_ROOT, f"arm-{arm.upper()}")
+
+
+def reap_orphans(dry_run: bool = False, ps_output: str | None = None) -> list:
+    """杀掉上一轮遗留在这个 run root 里的 agent 进程，返回 [(pid, cmd)]。
+
+    为什么必须做（2026-11-27）：`launch._execute_once` 用
+    `start_new_session=True` 起 agent，好处是超时能整组杀，代价是
+    **driver 自己被 Ctrl-C / kill 时那些 agent 不会跟着死**。下一轮起来后
+    上一轮的 agent 还在往同一批 `arm-*/` 目录里写，两轮产物混在一起，
+    而且不报错——只会表现成"这次跑出来的数怎么这么怪"。
+
+    只杀命令行里带 `ISOLATED_ROOT` 的进程，绝不碰人在用的 claude 会话。
+    """
+    if ps_output is None:
+        try:
+            ps_output = subprocess.run(["ps", "-eo", "pid,cmd"],
+                                       capture_output=True, text=True).stdout
+        except OSError:
+            return []
+    me = str(os.getpid())
+    hits = []
+    for line in (ps_output or "").splitlines():
+        line = line.strip()
+        if not line or line.upper().startswith("PID"):
+            continue
+        pid, _, cmd = line.partition(" ")
+        cmd = cmd.strip()
+        if ISOLATED_ROOT not in cmd or pid == me:
+            continue
+        # ps 自己那一行、以及 shell 里 grep 的字面量，都不算
+        if cmd.startswith("ps ") or "grep " in cmd[:40]:
+            continue
+        hits.append((pid, cmd))
+    if not dry_run:
+        for pid, _ in hits:
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+    return hits
 
 
 def verify_isolation(arms: list[str]) -> list[str]:
