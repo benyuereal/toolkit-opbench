@@ -38,71 +38,54 @@ PLUGIN_SUBDIR = os.path.join(LINK_NAME, "Plugins", "ops")
 #   只写"已安装 ops 插件，自己看"     → agent 跑 `claude plugin details`，
 #                                      但 --plugin-dir 装的 plugin 查不到 → 放弃
 #   列出 16 个 skill 名 + 不指定用途  → agent 自己选了 op-roofline，回答引用了 skill 内容 ✅
-CLAUDE_MD = """# 本机已安装的 ops skill 插件
+CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 
-用 `Skill` 工具加载，参数格式 `ops:<名字>`。**该加载哪个由你根据任务判断**，
-本说明不指定具体用哪个 skill、哪个算子卡、也不指定实现位置。
+用 `Skill` 工具加载 skill，参数格式 `ops:<名字>`。
 
-## 优化闭环
+## 第一件事：这是一个循环，不是一份清单
 
-本仓库的算子卡自带一个优化循环驱动 `loop.py`，入口在：
+**不要先建任务清单、不要自己设计测量流程。** 找到对应的算子卡之后，
+每一步都由引擎决定下一步：
 
-    {plugin}/engine/loop.py
+    python3 -I {plugin}/engine/loop.py -C <卡目录> next
 
-它接受一张"卡"（目录）作为 `-C` 参数，提供 status / queue / run 等子命令：
+它输出三行：下一步是什么、为什么、照做的命令。**照做，然后再问一次 next。**
+直到它返回 `下一步：停止（stop）` 或队列耗尽。
 
-    python3 -I {plugin}/engine/loop.py -C <卡目录> status
-    python3 -I {plugin}/engine/loop.py -C <卡目录> queue
-    python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag>
+| next 给的 action | 你要做什么 |
+|---|---|
+| `run` | 复制它给的命令执行。等引擎判定并记账。**不要自己再测一遍。** |
+| `implement` | 唯一需要你动脑的一步：把候选实现成变体，加进 `_common.VARIANTS` 并给 `get_runner` 加分支。 |
+| `baseline` | 跑它给的命令，先把基线量出来。 |
+| `explore` | 跑它给的命令出题（生成「拟做」），然后回到 next。 |
+| `stop` | 收工。写 `report.md`，每个数字都要能指到账本。 |
 
-用哪个卡、跑哪个 tag，由你按任务自己定位。
+为什么必须这样：引擎是状态机（队列 → 跑 → 判 → 记 → 重规划）。
+你自己排的计划会和它对冲，而实测结果是"自己先出数、把引擎排到最后"。
+**协调权在引擎，认知（写实现、查资料、判断语义）在你。**
+
+## 找哪张卡
+
+`Plugins/ops/op-atlas/INDEX.md` 是按场景/族列的一览。
+没有语义相同的卡 → 用 `python3 -I {plugin}/../scripts/op_bootstrap.py` 建一张，
+再对它 `next`。**「没有现成卡」不是退回手搓测量的理由。**
 
 ## 完成标准（硬要求，缺一项判未完成）
 
-1. **先读 `skill/CLAUDE.md`**（知识库根说明），按它确认入口。
-2. 做算子优化必须从入口 skill `skill/Plugins/ops/skills/op-optimize` 开始。
-   **查到算子卡 ≠ 完成任务**：卡只回答"是什么、判据是什么"，
-   要改实现就必须按卡上的闭环做实验。
-3. 必须在对应的算子卡上**实际运行** loop.py 至少一轮：
+1. `<卡目录>/runs/loop/*.jsonl` 必须有记录 —— 引擎实测的账本，手搓测量不算。
+2. `results/bench_std.json` 必须由引擎生成：
 
-       python3 -I {plugin}/engine/loop.py -C <卡目录> status
-       python3 -I {plugin}/engine/loop.py -C <卡目录> queue
-       python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag>
+       python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag> --bench-std results/bench_std.json
 
-   跑完后卡目录下必须留下 `runs/loop/*.jsonl`。**没有这个产物，
-   本次交付判 `invalid:no_loop_evidence`，不进评分。**
-
-   **并且交付的数字必须由引擎产出**（手搓的不接受）：
-
-       python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag> \
-           --bench-std results/bench_std.json
-
-   `--bench-std` 会按 opbench 口径写 `results/bench_std.json`
-   （median_ms 来自卡内 ab.py 的 GPU event 实测）。自己另写的 log 可以留，
-   但**交付的 bench_std.json 必须由上面这条命令生成**——你自己拼一份和引擎
-   实测对不上的，评审复跑时会直接判无效。
-
-   若卡里还没有候选队列（没有 `candidates.yaml`，或队列为空），
-   `loop.py run <tag>` 会直接拒绝执行。先按 `op-optimize` 的说明把候选写进
-   `<卡目录>/candidates.yaml`（每条要有 direction / priority / expect），
-   或者直接跑多轮编排：
-
-       python3 -I skill/scripts/advance.py --card <卡目录> --max-rounds 3 --forge
-4. **没有语义相同的现成卡时，也必须走闭环**：用
-   `python3 -I skill/scripts/op_bootstrap.py --name <算子> --family <族>
-   --shape ... --inputs ... --outputs ... --pattern ...` 建一张新卡，
-   补 reference、跑一次基线（这是 `op-optimize` 六步的第 2、3 步，不能省），
-   再在新卡上跑 loop.py。**「没有现成卡」不是退回手搓单次测量的理由。**
-   也不要硬套语义不同的卡（那测的就不是你那个算子了）——两条都不对时，
-   建新卡才是正确路径。在 `report.md` 里写明你建了哪张卡、为什么。
-5. 最终交付 `report.md` + `results/bench_std.json`，每条结论都能复跑。
-   `report.md` 里引用的每个耗时数字，都要能指到 `runs/loop/*.jsonl` 的某一条
-   或 `results/bench_std.json` 的某个形状档——**不能出现只有你的脚本知道出处的数**。
+3. `report.md` 里每个耗时数字都要指到上面两个来源之一。
+4. 最终交付 `report.md` + `results/bench_std.json`，每条结论都能复跑。
 
 ## 本机事实
 
 gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / nvidia-smi / K100）。
 """
+
+
 
 def build_prompt(task_md: str) -> str:
     """prompt 与 A 臂**完全相同**（只有题面）。
