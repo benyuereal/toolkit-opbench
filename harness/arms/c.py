@@ -42,53 +42,65 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 
 用 `Skill` 工具加载 skill，参数格式 `ops:<名字>`。
 
-## 第一件事：这是一个循环，不是一份清单
+## 引擎是**审计层**，不是调度器
 
-**不要先建任务清单、不要自己设计测量流程。** 找到对应的算子卡之后，
-每一步都由引擎决定下一步：
+怎么迭代你自己决定 —— 建基准、读源码、换实现都行，引擎不规定步骤。
+但引擎管五件事，**任何一条不达标，你的结论就不算数**：
 
-    python3 -I {plugin}/engine/loop.py -C <卡目录> next
+| 性质 | 引擎怎么保证 | 你要做什么 |
+|---|---|---|
+| 过程一致性 | `measure_mode` 强制（`back_to_back` 永远不可 claim） | 用 `event_isolated` |
+| 可复现 | 记录里必须有一条完整复跑命令 | 给出 `--command` |
+| 质量门禁 | `claim` 五项审计，缺一项 FAIL | 让结论过 `claim` |
+| 失败可归因 | `refuted` 要求写机制（kind + why），不只写"没变快" | 失败也记账 |
+| 降低经验依赖 | atlas / hw_kb / surfaces 是公共判据，不是个人手感 | 引用卡与机制 |
 
-它输出三行：下一步是什么、为什么、照做的命令。**照做，然后再问一次 next。**
-直到它返回 `下一步：停止（stop）` 或队列耗尽。
+## 两种记账方式
 
-| next 给的 action | 你要做什么 |
-|---|---|
-| `run` | 复制它给的命令执行。等引擎判定并记账。**不要自己再测一遍。** |
-| `implement` | 唯一需要你动脑的一步：把候选实现成变体，加进 `_common.VARIANTS` 并给 `get_runner` 加分支。 |
-| `baseline` | 跑它给的命令，先把基线量出来。 |
-| `explore` | 跑它给的命令出题（生成「拟做」），然后回到 next。 |
-| `stop` | 收工。写 `report.md`，每个数字都要能指到账本。 |
+**A. 让引擎跑**（推荐，自动满足五项）：
 
-为什么必须这样：引擎是状态机（队列 → 跑 → 判 → 记 → 重规划）。
-你自己排的计划会和它对冲，而实测结果是"自己先出数、把引擎排到最后"。
-**协调权在引擎，认知（写实现、查资料、判断语义）在你。**
+    python3 -I {plugin}/engine/loop.py -C <卡> run <tag> \
+        --bench-std results/bench_std.json --report report.md
+
+**B. 你自己测，然后记账**（引擎不拦你用什么方法）：
+
+    python3 -I {plugin}/engine/loop.py -C <卡> record --tag <名> \
+        --impl "<文件>:<入口>" --ms <中位毫秒> --base-ms <基线毫秒> \
+        --mode event_isolated --command "<完整复跑命令>" \
+        [--max-ulp <最差 ULP>] [--cosine <值>]
+
+## 交付前必须过审计
+
+    python3 -I {plugin}/engine/loop.py -C <卡> claim --tag <名>
+
+五项全 ✓ 才 PASS。**`report.md` 里每个耗时数字都必须有一个 PASS 的记录支撑** ——
+没过审计的数字不要写进报告，写了也不算。
+
+## 卡住了就问引擎（它只是**参考**，不是命令）
+
+    python3 -I {plugin}/engine/loop.py -C <卡> next
+
+它会给：下一步建议、为什么、可复制的命令、以及**已自检结论**
+（变体在不在、适配器在不在、六道门过不过）。采纳与否你判断。
 
 ## 找哪张卡
 
 `Plugins/ops/op-atlas/INDEX.md` 是按场景/族列的一览。
-没有语义相同的卡 → 用 `python3 -I {plugin}/../scripts/op_bootstrap.py` 建一张，
-再对它 `next`。**「没有现成卡」不是退回手搓测量的理由。**
+没有语义相同的卡 → `python3 -I {plugin}/../scripts/op_bootstrap.py` 建一张。
+**「没有现成卡」不是退回无记录测量的理由** —— 你可以测，但要 record。
 
-## 完成标准（硬要求，缺一项判未完成）
+## 完成标准
 
-1. `<卡目录>/runs/loop/*.jsonl` 必须有记录 —— 引擎实测的账本，手搓测量不算。
-2. **一条命令同时产出交付物和报告**（引擎会用实测数据把报告填好）：
-
-       python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag> \
-           --bench-std results/bench_std.json --report report.md
-
-   跑完你就同时有了 `results/bench_std.json`（评分读它）和 `report.md`
-   （已按题面六问填好实测数字：实现/耗时/流量/达成率/正确性/复跑）。
-   **你剩下的活是解释与取舍，不是抄数或自己搭基准。**
-
-3. `report.md` 里每个耗时数字都要指到上面两个来源之一。
-4. 最终交付 `report.md` + `results/bench_std.json`，每条结论都能复跑。
+1. `<卡>/runs/loop/*.jsonl` 有记录（`record` 写的也算）；
+2. `results/bench_std.json` 存在（`run --bench-std` 会自动写）；
+3. `report.md` 的每个数字都有 PASS 审计支撑。
 
 ## 本机事实
 
 gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / nvidia-smi / K100）。
 """
+
+
 
 
 
