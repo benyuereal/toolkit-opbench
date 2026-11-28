@@ -124,7 +124,8 @@ def arm_root(arm: str) -> str:
     return os.path.join(ISOLATED_ROOT, f"arm-{arm.upper()}")
 
 
-def reap_orphans(dry_run: bool = False, ps_output: str | None = None) -> list:
+def reap_orphans(dry_run: bool = False, ps_output: str | None = None,
+                 arms=None) -> list:
     """杀掉上一轮遗留在这个 run root 里的 agent 进程，返回 [(pid, cmd)]。
 
     为什么必须做（2026-11-27）：`launch._execute_once` 用
@@ -134,6 +135,11 @@ def reap_orphans(dry_run: bool = False, ps_output: str | None = None) -> list:
     而且不报错——只会表现成"这次跑出来的数怎么这么怪"。
 
     只杀命令行里带 `ISOLATED_ROOT` 的进程，绝不碰人在用的 claude 会话。
+
+    `arms`：**只清本轮负责的臂**（如 ["C"] 只清 `/arm-C/`）。
+    实测事故（2026-11-28）：三臂拆成三个 harness 进程并行跑，重启 C 时它把
+    A/D 正在跑的 agent 一并杀了（`[reap] 清掉 12 个` → 两个 run 立刻失败）。
+    清场必须知道"我负责谁"，否则并行跑就是互相拆台。
     """
     if ps_output is None:
         try:
@@ -151,6 +157,10 @@ def reap_orphans(dry_run: bool = False, ps_output: str | None = None) -> list:
         cmd = cmd.strip()
         if ISOLATED_ROOT not in cmd or pid == me:
             continue
+        if arms:
+            # 命令行里必须出现本轮负责的某个 /arm-X/ 才清
+            if not any(("/arm-%s/" % str(arm).upper()) in cmd for arm in arms):
+                continue
         # ps 自己那一行、以及 shell 里 grep 的字面量，都不算
         if cmd.startswith("ps ") or "grep " in cmd[:40]:
             continue

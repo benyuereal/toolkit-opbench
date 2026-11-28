@@ -57,22 +57,47 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件
 
 用哪个卡、跑哪个 tag，由你按任务自己定位。
 
-## 完成标准
+## 完成标准（硬要求，缺一项判未完成）
 
-**优先走 loop.py 的迭代。** 如果你要优化的算子在 `skills/` 下有对应的卡
-（形如 `skills/op-xxx/`，里面有 `bench/ab.py`），就用它：
+1. **先读 `skill/CLAUDE.md`**（知识库根说明），按它确认入口。
+2. 做算子优化必须从入口 skill `skill/Plugins/ops/skills/op-optimize` 开始。
+   **查到算子卡 ≠ 完成任务**：卡只回答"是什么、判据是什么"，
+   要改实现就必须按卡上的闭环做实验。
+3. 必须在对应的算子卡上**实际运行** loop.py 至少一轮：
 
-    python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag>
+       python3 -I {plugin}/engine/loop.py -C <卡目录> status
+       python3 -I {plugin}/engine/loop.py -C <卡目录> queue
+       python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag>
 
-跑完后卡目录下会留下 `runs/loop/*.jsonl` 流水。单次手测得不到这种迭代证据，
-那测不出「迭代是否起作用」。
+   跑完后卡目录下必须留下 `runs/loop/*.jsonl`。**没有这个产物，
+   本次交付判 `invalid:no_loop_evidence`，不进评分。**
 
-**没有对应卡时，正常交付即可**，不必为了凑这个产物去改别的卡。
-判断依据是「这个卡的语义和我的任务是不是同一个算子」——不是同一个就不要用，
-用错了卡比不用更糟（测的就不是你那个算子了）。
+   **并且交付的数字必须由引擎产出**（手搓的不接受）：
 
-无论走哪条路，最终都要给出 `report.md` + `results/bench_std.json`，
-里面每条结论都要能被复跑。
+       python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag> \
+           --bench-std results/bench_std.json
+
+   `--bench-std` 会按 opbench 口径写 `results/bench_std.json`
+   （median_ms 来自卡内 ab.py 的 GPU event 实测）。自己另写的 log 可以留，
+   但**交付的 bench_std.json 必须由上面这条命令生成**——你自己拼一份和引擎
+   实测对不上的，评审复跑时会直接判无效。
+
+   若卡里还没有候选队列（没有 `candidates.yaml`，或队列为空），
+   `loop.py run <tag>` 会直接拒绝执行。先按 `op-optimize` 的说明把候选写进
+   `<卡目录>/candidates.yaml`（每条要有 direction / priority / expect），
+   或者直接跑多轮编排：
+
+       python3 -I skill/scripts/advance.py --card <卡目录> --max-rounds 3 --forge
+4. **没有语义相同的现成卡时，也必须走闭环**：用
+   `python3 -I skill/scripts/op_bootstrap.py --name <算子> --family <族>
+   --shape ... --inputs ... --outputs ... --pattern ...` 建一张新卡，
+   补 reference、跑一次基线（这是 `op-optimize` 六步的第 2、3 步，不能省），
+   再在新卡上跑 loop.py。**「没有现成卡」不是退回手搓单次测量的理由。**
+   也不要硬套语义不同的卡（那测的就不是你那个算子了）——两条都不对时，
+   建新卡才是正确路径。在 `report.md` 里写明你建了哪张卡、为什么。
+5. 最终交付 `report.md` + `results/bench_std.json`，每条结论都能复跑。
+   `report.md` 里引用的每个耗时数字，都要能指到 `runs/loop/*.jsonl` 的某一条
+   或 `results/bench_std.json` 的某个形状档——**不能出现只有你的脚本知道出处的数**。
 
 ## 本机事实
 

@@ -33,7 +33,7 @@ import time
 from typing import Iterable
 
 
-def _reap_before_run() -> None:
+def _reap_before_run(arms=None) -> None:
     """开跑前清场：上一轮 driver 被杀后留下的 agent 会污染这一轮。
 
     见 `isolation.reap_orphans` 的说明。`OPBENCH_NO_REAP=1` 可关掉。
@@ -42,7 +42,7 @@ def _reap_before_run() -> None:
         return
     from harness.multi import isolation
 
-    killed = isolation.reap_orphans()
+    killed = isolation.reap_orphans(arms=arms)
     if killed:
         print(f"  [reap] 清掉 {len(killed)} 个上一轮遗留的 agent 进程"
               f"（driver 被杀时它们不会自己退出）", flush=True)
@@ -83,7 +83,7 @@ def dispatch_one(unit, max_usd: float | None = None,
 def dispatch_sequential(units: Iterable, max_usd: float | None = None,
                         on_done=None) -> list:
     """按顺序跑，每单元内三臂连续（同题同卡，Δ 干净）。"""
-    _reap_before_run()
+    _reap_before_run(sorted({u.arm for u in units}))
     out = []
     for u in units:
         print(f"  → {u.task} / {u.arm}  ({u.budget_s}s)", flush=True)
@@ -107,8 +107,8 @@ def dispatch_by_card(units: Iterable, cards: list[int],
     """
     import threading
 
-    _reap_before_run()
     units = list(units)
+    _reap_before_run(sorted({u.arm for u in units}))
     by_task: dict[str, list] = {}
     for u in units:
         by_task.setdefault(u.task, []).append(u)
