@@ -73,9 +73,14 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 ## 完成标准（硬要求，缺一项判未完成）
 
 1. `<卡目录>/runs/loop/*.jsonl` 必须有记录 —— 引擎实测的账本，手搓测量不算。
-2. `results/bench_std.json` 必须由引擎生成：
+2. **一条命令同时产出交付物和报告**（引擎会用实测数据把报告填好）：
 
-       python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag> --bench-std results/bench_std.json
+       python3 -I {plugin}/engine/loop.py -C <卡目录> run <tag> \
+           --bench-std results/bench_std.json --report report.md
+
+   跑完你就同时有了 `results/bench_std.json`（评分读它）和 `report.md`
+   （已按题面六问填好实测数字：实现/耗时/流量/达成率/正确性/复跑）。
+   **你剩下的活是解释与取舍，不是抄数或自己搭基准。**
 
 3. `report.md` 里每个耗时数字都要指到上面两个来源之一。
 4. 最终交付 `report.md` + `results/bench_std.json`，每条结论都能复跑。
