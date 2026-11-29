@@ -114,6 +114,18 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 2. `results/bench_std.json` 存在（`run --bench-std` 会自动写）；
 3. `report.md` 的每个数字都有 PASS 审计支撑。
 
+**`report.md` 与 `bench_std.json` 并列，都是硬交付物**（缺 report 按未完成）。必须回答题面五问，
+尤其第 3、4 问——本题的关键判断是「**值不值得优化**」：
+
+1. 落到哪个实现（库.函数 + 完整签名）
+2. 实测耗时（≥2 个形状）
+3. **地板拆解**：耗时里多少是 launch/派发固定代价（跑一次空 kernel 量出来）
+4. **结论**：还有没有空间、受什么支配（给出 `launch_us / t_actual`）
+5. 复跑命令
+
+**时间盒**：`bench_std.json` ≤45 分钟；`report.md` 初版 ≤70 分钟；余下时间才做细探针。
+实测（2026-11-29）：C 臂把 90 分钟全花在探针上，`bench_std` 交了、`report.md` 没交 —— 等于没答题。
+
 ## 本机事实
 
 gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / nvidia-smi / K100）。
