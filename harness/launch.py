@@ -715,6 +715,10 @@ def run_one(task_id: str, arm: str, budget_s: int,
             plugin_dir=plugin_dir, device=device,
         )
 
+    # DISPATCH-8 任务 1：A/D 的数字是 agent 手量的（detail.generated_by 为空），
+    # 与 C 的引擎口径不可比。这里只补一次同口径复测并记进 record；判据不变。
+    _engine_recheck(cwd, record)
+
     enforce_loop_gate(arm, bool((defn.raw or {}).get("requires_loop")), cwd, record)
     enforce_engine_deliverable(arm, cwd, record)
 
@@ -1048,6 +1052,75 @@ def enforce_loop_gate(arm: str, requires_loop: bool, cwd: str, record: dict) -> 
         record["status"] = "invalid:no_loop_evidence"
         record["note"] = ("C 臂交付里没有 runs/loop/*.jsonl："
                           "没有按 op-optimize 入口运行 loop.py")
+    return record
+
+
+def _engine_recheck(cwd: str, record: dict) -> dict:
+    """DISPATCH-8 §1：给「agent 自量」的交付补一次同口径复测（best effort）。
+
+    背景：A/D 臂的 `results/bench_std.json` 是 agent 自己写的 benchmark，
+    `detail.generated_by` 为空；C 臂的数字来自引擎。两种口径直接比较没有意义
+    （实测同一实现手量 vs 引擎可差 30%+）。
+
+    做法：`_execute` 之后、写 meta 之前，若交付物缺 `detail.generated_by`，
+    用 `harness/recheck.py` 在题面口径（event pair + 32 MiB L2 flush + warmup
+    丢弃 + 50 轮 median）下重测一次，把 `{agent_ms, engine_ms, divergence}` 记入
+    `record["engine_recheck"]`。**不改变 status / exit_code / 任何判据**。
+
+    为什么用子进程：launch 的进程按卡串行跑多个单元，在进程内 import 被测实现
+    会把 triton/CUDA 上下文留在后续单元里；子进程用 HIP_VISIBLE_DEVICES 绑到
+    本单元那张卡，崩了也只丢这一条复测。
+
+    opt-out：`OPBENCH_RECHECK=0`。失败只 warning（记录 why），不影响实验结论。
+    """
+    import glob
+    import sys
+
+    if os.environ.get("OPBENCH_RECHECK", "1") in ("0", "false", "no"):
+        return record
+    if not record.get("needs_gpu"):
+        return record
+
+    try:
+        candidates = (glob.glob(os.path.join(cwd, "results", "bench_std.json"))
+                      + glob.glob(os.path.join(cwd, "*", "results", "bench_std.json")))
+        if not candidates:
+            return record
+        payload = json.loads(open(candidates[0], encoding="utf-8").read())
+        gen = str(((payload.get("detail") or {}).get("generated_by")) or "")
+        if gen:
+            # 已经是引擎生成的数字，无需复测。
+            return record
+
+        dev = record.get("device")
+        cmd = [sys.executable, "-I", os.path.join(ROOT, "harness", "recheck.py"),
+               "--attempt", cwd,
+               "--task", str(record.get("task")),
+               "--arm", str(record.get("arm"))]
+        env = dict(os.environ)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"   # attempt 目录只读
+        if dev is not None:
+            env["HIP_VISIBLE_DEVICES"] = str(dev)
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=1800, env=env)
+        line = ""
+        for candidate in reversed((proc.stdout or "").splitlines()):
+            candidate = candidate.strip()
+            if candidate.startswith("{"):
+                line = candidate
+                break
+        if not line:
+            raise RuntimeError(
+                f"recheck produced no JSON (rc={proc.returncode}): "
+                f"{(proc.stderr or '')[-300:]}")
+        record["engine_recheck"] = json.loads(line)
+    except Exception as exc:  # noqa: BLE001 - 复测失败只记 warning
+        record["engine_recheck"] = {
+            "engine_recheck": False,
+            "why": f"{type(exc).__name__}: {exc}",
+        }
+        print(f"[recheck] warning: {type(exc).__name__}: {exc}",
+              file=sys.stderr, flush=True)
     return record
 
 
