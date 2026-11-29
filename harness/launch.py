@@ -716,6 +716,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
         )
 
     enforce_loop_gate(arm, bool((defn.raw or {}).get("requires_loop")), cwd, record)
+    enforce_engine_deliverable(arm, cwd, record)
 
     record["artifacts"] = _collect_artifacts(cwd)
     _write_attempt_meta(cwd, record, prompt)
@@ -1047,6 +1048,66 @@ def enforce_loop_gate(arm: str, requires_loop: bool, cwd: str, record: dict) -> 
         record["status"] = "invalid:no_loop_evidence"
         record["note"] = ("C 臂交付里没有 runs/loop/*.jsonl："
                           "没有按 op-optimize 入口运行 loop.py")
+    return record
+
+
+def enforce_engine_deliverable(arm: str, cwd: str, record: dict) -> dict:
+    """C 臂交付的数字必须**由引擎生成**（`detail.generated_by` 非空）。
+
+    ## 为什么加这道门（2026-11-29 业主裁定）
+
+    三臂实测：9 格 `bench_std.json` 里 **8 格没有 `detail.generated_by`** ——
+    全是 agent 自己在会话里量的。对同一实现，agent 手量 0.0443 ms、
+    引擎（`loop.py run`）测 0.0334 ms，**差 33%**。
+
+    不设这道门，三臂测的是「谁的 agent 手量得准」，不是「谁的优化更强」。
+    这道门与 `enforce_loop_gate`（有没有走 loop.py）互补：
+      · `no_loop_evidence`  —— 没跑引擎
+      · `no_engine_evidence` —— 跑了但**交付的不是引擎的数字**
+
+    ## opt-out
+
+    `OPBENCH_REQUIRE_ENGINE_EVIDENCE=0` 关闭（例如 A/D 臂本来就没有引擎；
+    但本函数只对 C 臂生效，所以默认无需给它们关）。
+    """
+    if arm != "C":
+        return record
+    if os.environ.get("OPBENCH_REQUIRE_ENGINE_EVIDENCE", "1") in ("0", "false", "no"):
+        record["engine_evidence"] = "skipped"
+        return record
+
+    import glob
+    import json
+
+    # 交付物是 results/bench_std.json（一层子目录兜底，与 _has_deliverable 同口径）
+    candidates = (glob.glob(os.path.join(cwd, "results", "bench_std.json"))
+                  + glob.glob(os.path.join(cwd, "*", "results", "bench_std.json")))
+    if not candidates:
+        # 没有 bench_std.json 是 "no_deliverable" 那一层的事，这里不重复判
+        record["engine_evidence"] = None
+        return record
+
+    info = None
+    for p in candidates:
+        try:
+            d = json.loads(open(p, encoding="utf-8").read())
+        except (OSError, ValueError):
+            continue
+        gen = str(((d.get("detail") or {}).get("generated_by")) or "")
+        if gen:
+            info = {"path": os.path.relpath(p, cwd), "generated_by": gen}
+            break
+
+    if info is None:
+        record["engine_evidence"] = None
+        if str(record.get("status")) == "ok":
+            record["status"] = "invalid:no_engine_evidence"
+            record["note"] = ("C 臂交付的 results/bench_std.json 缺 "
+                              "detail.generated_by —— 数字不是引擎生成的"
+                              "（手量数字与引擎可差 30%+，不参与横向对比）")
+        return record
+
+    record["engine_evidence"] = info
     return record
 
 
