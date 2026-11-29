@@ -109,6 +109,18 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 
 ## 完成标准
 
+0. **交付的数字必须由引擎生成**（这是硬门槛，2026-11-29 起）：
+   最终 `results/bench_std.json` 请用一条命令产出，**不要手写**：
+
+   ```bash
+   python3 -I <skill根>/Plugins/ops/engine/loop.py -C <卡目录> run <tag> \
+       --deliver results/bench_std.json
+   ```
+
+   它会把数字连 `detail.generated_by` 一起写到交付位置，并校验形状名
+   （`uuid` 不能是 `default`）。手写的 `bench_std.json` 会被判
+   `invalid:no_engine_evidence` —— 实测同一实现手量与引擎可差 30%+。
+
 1. `<卡>/runs/loop/*.jsonl` 有记录（`record` 写的也算）；
    **没有这条流水 ⇒ 本轮判 `invalid:no_loop_evidence`（0 分）** —— 手搓的测量不算。
 2. `results/bench_std.json` 存在（`run --bench-std` 会自动写）；
