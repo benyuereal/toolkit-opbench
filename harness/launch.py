@@ -1163,10 +1163,15 @@ def _loop_evidence(cwd: str) -> list[str]:
     只做统计用（`record["loop_evidence"]`），**不再作为判定依据**。
     报告里按臂汇总"这道题走没走 loop"，是 C 臂是否真用上知识库的一个旁证。
     """
-    import glob
-    got = set(glob.glob(os.path.join(cwd, "**", "runs", "loop", "*.jsonl"), recursive=True))
-    got.update(glob.glob(os.path.join(cwd, "runs", "loop", "*.jsonl")))
-    return sorted(got)
+    # **必须 os.walk**：glob 默认不进入 `.` 开头的目录，而 P2 之后账本在
+    # `.artifacts/<arm>/<op>_<attempt>/runs/loop/` —— 用 glob 得到 0 条，
+    # 把"跑了引擎"误判成"没跑"（2026-11-29 实测三题 C 全 invalid）。
+    out = []
+    for root, _dirs, files in os.walk(cwd):
+        if os.path.basename(root) == "loop" and \
+                os.path.basename(os.path.dirname(root)) == "runs":
+            out += [os.path.join(root, f) for f in files if f.endswith(".jsonl")]
+    return sorted(set(out))
 
 
 def _kill_tree(pid: int) -> None:
