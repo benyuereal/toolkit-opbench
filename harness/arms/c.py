@@ -38,20 +38,7 @@ PLUGIN_SUBDIR = os.path.join(LINK_NAME, "Plugins", "ops")
 #   只写"已安装 ops 插件，自己看"     → agent 跑 `claude plugin details`，
 #                                      但 --plugin-dir 装的 plugin 查不到 → 放弃
 #   列出 16 个 skill 名 + 不指定用途  → agent 自己选了 op-roofline，回答引用了 skill 内容 ✅
-CLAUDE_MD = """# 第一优先级：先交出 `results/bench_std.json`（45 分钟内）
-
-你只有一次机会。顺序是**硬性**的：
-
-1.（≤20 分钟）写出实现，跑出数字：
-   `python3 -I skill/Plugins/ops/engine/loop.py -C <卡> run <tag> --bench-std results/bench_std.json`
-2.（≤15 分钟）确认 `results/bench_std.json` 存在且非空。**没有这个文件，本轮 0 分。**
-3. 交完数字之后，才允许读别的卡、比对历史、做深度优化。
-
-**禁止**：在产出 `bench_std.json` 之前翻 skill 目录、读其它卡、做调研 ——
-那些事在交完数字之后做。实测（2026-11-29）：C 臂 90 分钟写完 kernel 却
-始终没交数字，最后 6 个动作全是在目录里 `grep`/`sed`。
-
-# 本机已安装的 ops skill 插件 + 算子优化引擎
+CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 
 ## 第一优先级：显式时间盒内产出 `results/bench_std.json`
 
@@ -110,12 +97,20 @@ CLAUDE_MD = """# 第一优先级：先交出 `results/bench_std.json`（45 分�
 ## 找哪张卡
 
 `Plugins/ops/op-atlas/INDEX.md` 是按场景/族列的一览。
-没有语义相同的卡 → `python3 -I {plugin}/../scripts/op_bootstrap.py` 建一张。
+**没有语义相同的现成卡** → `python3 -I {plugin}/../scripts/op_bootstrap.py` 建一张。
 **「没有现成卡」不是退回无记录测量的理由** —— 你可以测，但要 record。
+
+## 队列空了怎么办
+
+`next` 说没有可跑候选时，**不要把测量绕过去**：
+先把候选写进 `<卡>/candidates.yaml`（带 direction + expect），
+再跑 `python3 -I {plugin}/../scripts/advance.py --card <卡> --forge` 出题/生成变体，
+然后回到 `next`。**「队列空」不是手搓测量的理由。**
 
 ## 完成标准
 
 1. `<卡>/runs/loop/*.jsonl` 有记录（`record` 写的也算）；
+   **没有这条流水 ⇒ 本轮判 `invalid:no_loop_evidence`（0 分）** —— 手搓的测量不算。
 2. `results/bench_std.json` 存在（`run --bench-std` 会自动写）；
 3. `report.md` 的每个数字都有 PASS 审计支撑。
 
