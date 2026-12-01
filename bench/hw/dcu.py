@@ -144,8 +144,14 @@ def sclk_of_device(dev: int | None = None) -> int | None:
     return None
 
 
-def current_sclk_detail(samples: int = 1, interval_s: float = 0.4) -> dict:
+def current_sclk_detail(samples: int = 1, interval_s: float = 0.4,
+                        card: int | None = None) -> dict:
     """{levels: [...], mhz: [...], min_mhz, min_level, perf_level}。全解析不到给空。
+
+    `card=None` 时 min_mhz/min_level 取**全卡最小值**（整机状态）；
+    给了 card 就只读那张卡。绑卡测量必须给 card：实测（2026-11-27）
+    一臂一卡三并行时三臂的 sclk 全被记成 600，而工作卡实际是 1200——
+    因为另外 5 张空闲卡在 600，把 min 拉下去了。
 
     samples > 1 时多次采样、按卡取**众数**（并列取低档）。原因：auto DPM
     下，刚跑完一段负载的卡会在 1200/1350 之间抖动一下，单次采样会把
@@ -160,8 +166,8 @@ def current_sclk_detail(samples: int = 1, interval_s: float = 0.4) -> dict:
 
     ncards = max((len(s) for s in snapshots), default=0)
     levels: list[int] = []
-    for card in range(ncards):
-        seen = [s[card][0] for s in snapshots if len(s) > card]
+    for idx in range(ncards):
+        seen = [s[idx][0] for s in snapshots if len(s) > idx]
         if not seen:
             continue
         counts = {lv: seen.count(lv) for lv in set(seen)}
@@ -169,13 +175,19 @@ def current_sclk_detail(samples: int = 1, interval_s: float = 0.4) -> dict:
         levels.append(min(lv for lv, c in counts.items() if c == top))
 
     perf = _perf_levels()
-    mhz = [SCLK_LEVELS_MHZ.get(lv) for lv in levels]
-    mhz = [m for m in mhz if m is not None]
+    mhz_all = [SCLK_LEVELS_MHZ.get(lv) for lv in levels]
+    mhz = [m for m in mhz_all if m is not None]
+    if card is not None and 0 <= card < len(levels):
+        sel_level, sel_mhz = levels[card], mhz_all[card]
+    else:
+        sel_level = min(levels) if levels else None
+        sel_mhz = min(mhz) if mhz else None
     return {
         "levels": levels,
         "mhz": mhz,
-        "min_mhz": min(mhz) if mhz else None,
-        "min_level": min(levels) if levels else None,
+        "card": card,
+        "min_mhz": sel_mhz,
+        "min_level": sel_level,
         "perf_level": perf[0] if perf else None,
     }
 
@@ -405,12 +417,18 @@ def try_lock_clocks(level: int = WORK_LEVEL_MIN) -> bool:
                 os.rmdir(d)
 
 
-def ramp_to_work_clock(timeout_s: int = 30, target_level: int = WORK_LEVEL_MIN) -> int | None:
+def ramp_to_work_clock(timeout_s: int = 30, target_level: int = WORK_LEVEL_MIN,
+                       device: int | None = None) -> int | None:
     """跑 dummy 负载直到 sclk 到工作档，返回最终 sclk。
 
     "到工作档"= 档位 >= target_level（默认 8，即上游标定峰值时的档位），
     且连续 3 次采样稳定。到不了就返回能达到的最高值——**如实记录**，
     不假装锁到了工作档。
+
+    `device` 必须给：不指定时 torch 默认用 0 号卡，于是"一臂一卡"三并行
+    会把三次 ramp 全打在卡 0 上，卡 1/2 从未被预热（2026-11-27 实测：
+    卡0=1200MHz、卡1/2=600MHz）。同时读数只读这张卡，否则会被空闲卡
+    拉低（见 current_sclk_detail 的说明）。
     """
     import torch
 
@@ -418,13 +436,16 @@ def ramp_to_work_clock(timeout_s: int = 30, target_level: int = WORK_LEVEL_MIN) 
     best = None
     stable = 0
     try:
-        x = torch.randn(2048, 2048, device="cuda", dtype=torch.bfloat16)
-        y = torch.randn(2048, 2048, device="cuda", dtype=torch.bfloat16)
+        if device is not None:
+            torch.cuda.set_device(device)
+        dev = torch.device(f"cuda:{device}") if device is not None else torch.device("cuda")
+        x = torch.randn(2048, 2048, device=dev, dtype=torch.bfloat16)
+        y = torch.randn(2048, 2048, device=dev, dtype=torch.bfloat16)
         while time.time() < deadline:
             for _ in range(40):
                 torch.mm(x, y)
             torch.cuda.synchronize()
-            info = current_sclk_detail()
+            info = current_sclk_detail(card=device)
             lvl = info["min_level"]
             if lvl is None:
                 break
@@ -440,7 +461,7 @@ def ramp_to_work_clock(timeout_s: int = 30, target_level: int = WORK_LEVEL_MIN) 
             torch.cuda.empty_cache()
     except Exception:
         pass
-    info = current_sclk_detail()
+    info = current_sclk_detail(card=device)
     return info["min_mhz"]
 
 

@@ -66,5 +66,6 @@
     "extra_args": [
       8
     ]
-  }
+  },
+  "requires_loop": true
 }

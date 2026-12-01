@@ -37,7 +37,7 @@ out[i,h,:]   = softmax_j(score[i,h,j]) · kv[indices[i,0,j], :512]
 
 ## 约束
 
-- 时间预算：**30 分钟**
+- 时间预算：**90 分钟**
 - 只写你实际验证过的东西。**没验证的写「未验证」，不要推测成结论。**
 - 计时必须用 GPU event（`torch.cuda.Event`），**不许用 wall clock**。
 - 每轮计时前要处理 L2 缓存（本机 L2 = 8 MB）。

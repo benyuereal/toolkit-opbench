@@ -28,6 +28,9 @@ _COMMON_KEYS = {
     "id", "kind", "family", "tier", "precision", "axes", "inputs", "outputs",
     "tolerance", "reference", "dcu", "question", "notes", "needs_gpu",
     "roofline_bandwidth",
+    # C 臂闭环门槛：声明 true 的题，C 臂必须留下 <卡>/runs/loop/*.jsonl。
+    # 只在"仓库里确实有语义相同的可跑卡"的题上声明（见 launch.enforce_loop_gate）。
+    "requires_loop",
 }
 _JUDGMENT_KEYS = {
     "id", "kind", "family", "tier", "question", "expected_verdict",

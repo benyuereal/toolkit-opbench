@@ -416,55 +416,68 @@ class TestClaudeMdNeutrality(unittest.TestCase):
         from harness.arms import c
         self.assertEqual(c.build_prompt("# 题面\n内容"), "# 题面\n内容")
 
-    def test_c_arm_does_not_hard_require_loop_evidence(self):
-        """C 臂的 CLAUDE.md 不能把 loop 流水写成"没有就 invalid"。
+    def test_c_arm_now_requires_loop_evidence(self):
+        """C 臂 CLAUDE.md **必须**把 loop 流水写成硬要求（业主 2026-11-27 改判）。
 
-        ## 为什么
+        ## 为什么改回来
 
-        能跑 `loop.py -C <卡>` 的目录只有 `skills/op-*/`（要有 bench/ab.py），
-        而 `op-atlas/cards/` 下那 50 多个 yaml 是**知识卡**、不是能跑的卡。
-        实测（2026-11-25）round3 三题里：
-            mla-sparse-glm53-l1  → op-sparse-mla/        ✅ 有
-            lin-causal-conv1d-l1 → 只有 causal-conv1d.yaml ❌ 无
-            mhc-post-l1          → 只有 mhc-fused.yaml     ❌ 无
+        2026-11-25 曾放宽成软约束，理由是有些题在仓库里没有可跑的卡。
+        但 2026-11-27 实测发现真正的工作方式是坏的：C 臂只读了算子卡就直接
+        手搓测量，`loop.py` 一次没跑——那等于绕过了被测对象，
+        测出来的不是 toolkit-skills 的能力。业主裁定：**没走入口 = 使用方式
+        不对，该单元作废重跑**。
 
-        硬判的结果是 C 臂在这两题上必然 `invalid:no_loop_evidence`，
-        测出来的是"它找不到卡"，不是"skills 有没有用"——而且会**系统性
-        低估 C 臂**。所以改成软约束：有卡就走，没卡正常交付。
+        按题声明的 `requires_loop` 负责处理"确实没有卡"的题（见
+        `enforce_loop_gate`），所以这里可以要求硬措辞。
         """
         from harness.arms import c
 
         md = self._claude_md(c)
-        self.assertNotIn(
+        self.assertIn(
             "invalid:no_loop_evidence", md,
-            "C 臂 CLAUDE.md 又把 loop 流水写成了硬门槛",
+            "C 臂 CLAUDE.md 必须写明没有 loop 流水就判未完成",
         )
-        self.assertNotIn(
-            "没有这个产物，本次交付直接判", md,
-            "C 臂 CLAUDE.md 又出现了「没有就判死」的措辞",
+        self.assertIn("advance.py", md, "队列为空时的出路必须写清楚")
+        self.assertIn("candidates.yaml", md, "空队列要先写候选，必须提示",
         )
-        # 正向：仍然鼓励走 loop，并说明没有卡时怎么办
-        self.assertIn("没有对应卡时", md)
+        # 正向：没有匹配卡时也要走闭环——建新卡，而不是退回手搓（业主 2026-11-27）
+        self.assertIn("op_bootstrap", md)
+        self.assertIn("没有语义相同的现成卡", md)
 
-    def test_loop_evidence_is_not_a_verdict(self):
-        """`_loop_evidence` 只能记录，不能进判定。
+    def test_loop_gate_is_scoped_by_requires_loop(self):
+        """闭环硬门槛只作用于声明了 `requires_loop` 的题，且只作用于 C 臂。
 
-        原先 `_check_round` 里有 `if _requires_loop(arm) and not ev: return
-        "invalid:no_loop_evidence"`。理由同上一条：这会让没对应卡的题
-        一律判死。现在证据只写进 record 供报告统计。
+        - 没声明的题（仓库里确实没有可跑卡的）不受影响 —— 避免把
+          "找不到卡"记成"skill 没用"，系统性低估 C 臂；
+        - A/D 不受影响 —— A 是基线，D 是另一套知识层，没有我们的 loop.py。
         """
-        import inspect
+        import tempfile
 
         from harness import launch as run
 
-        src = inspect.getsource(run)
-        self.assertNotIn("invalid:no_loop_evidence", src)
-        self.assertFalse(
-            hasattr(run, "_requires_loop"),
-            "_requires_loop 已无调用方，留着会被误用回判定路径",
-        )
-        # 记录还在：没交付物时必须先判 incomplete，而不是被 loop 证据拦住
-        self.assertTrue(hasattr(run, "_has_deliverable"))
+        self.assertTrue(hasattr(run, "enforce_loop_gate"))
+
+        d = tempfile.mkdtemp()
+        rec = {"status": "ok"}
+        run.enforce_loop_gate("C", True, d, rec)
+        self.assertEqual(rec["status"], "invalid:no_loop_evidence")
+        self.assertEqual(rec["loop_evidence"], [])
+
+        # 有流水就放行
+        os.makedirs(os.path.join(d, "card", "runs", "loop"))
+        open(os.path.join(d, "card", "runs", "loop", "x.jsonl"), "w").close()
+        rec = {"status": "ok"}
+        run.enforce_loop_gate("C", True, d, rec)
+        self.assertEqual(rec["status"], "ok")
+        self.assertEqual(len(rec["loop_evidence"]), 1)
+
+        # 没声明 / 别的臂：都不动
+        rec = {"status": "ok"}
+        run.enforce_loop_gate("C", False, tempfile.mkdtemp(), rec)
+        self.assertEqual(rec["status"], "ok")
+        rec = {"status": "ok"}
+        run.enforce_loop_gate("A", True, tempfile.mkdtemp(), rec)
+        self.assertEqual(rec["status"], "ok")
 
 
 class TestArmBudgetComparability(unittest.TestCase):

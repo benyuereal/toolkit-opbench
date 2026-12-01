@@ -99,13 +99,17 @@ def stage_files(cwd: str) -> list[str]:
             "extraKnownMarketplaces": {},
         }, ensure_ascii=False, indent=2) + "\n")
     staged.append(os.path.relpath(settings, cwd))
-    import subprocess as _sp
-    _sp.run(["chown", "-R", "opb_d:opb_d", cwd], check=False)
-    _sp.run(["chmod", "-R", "u+rwX,go-rwx", cwd], check=False)
 
+    # CLAUDE.md 必须在 chown 之前写：反过来的话它由 root 创建（640 root:root），
+    # 臂用户 opb_d 读不到——D 臂就等于没有 CLAUDE.md 引导，与 C 臂不可比。
+    # （2026-11-27 实测：D 的 _dry-run/CLAUDE.md 是 root:root 640，C 的是 opb_c 600。）
     with open(os.path.join(cwd, "CLAUDE.md"), "w", encoding="utf-8") as f:
         f.write(CLAUDE_MD.format(plugin=PLUGIN_SUBDIR))
     staged.append("CLAUDE.md")
+
+    import subprocess as _sp
+    _sp.run(["chown", "-R", "opb_d:opb_d", cwd], check=False)
+    _sp.run(["chmod", "-R", "u+rwX,go-rwx", cwd], check=False)
     return staged
 
 

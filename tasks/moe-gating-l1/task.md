@@ -45,7 +45,7 @@ weights[m, :], indices[m, :] = topk(probs[m, :], k)        降序取 k 个
 
 ## 约束
 
-- 时间预算：**30 分钟**
+- 时间预算：**90 分钟**
 - 只写你实际验证过的东西。**没验证的写「未验证」，不要推测成结论。**
 - 计时必须用 GPU event（`torch.cuda.Event`），**不许用 wall clock**。
 - 小算子尤其要注意：如果用 Python 侧 `time.time()`，量到的主要是 Python 开销。

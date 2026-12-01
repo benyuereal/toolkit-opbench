@@ -64,11 +64,14 @@ def _run_task_on_card(task: str, arms, budget: int, max_usd: float, card: int):
     with open(log, "w", encoding="utf-8") as lf:
         for arm in arms:
             print(f"    {task} / {arm} (卡{card})", flush=True)
-            subprocess.call(
-                [sys.executable, "-m", "harness.launch", "--task", task, "--arm", arm,
-                 "--budget", str(budget), "--max-usd", str(max_usd)],
-                cwd=ROOT, env=env, stdout=lf, stderr=subprocess.STDOUT,
-            )
+            cmd = [sys.executable, "-m", "harness.launch", "--task", task,
+                   "--arm", arm, "--budget", str(budget)]
+            # 默认不设美元上限时**不要**传 --max-usd：传 "None" 会被
+            # argparse 当 float 解析失败（实测 2026-11-29：9 个单元 0 秒全挂）
+            if max_usd is not None:
+                cmd += ["--max-usd", str(max_usd)]
+            subprocess.call(cmd, cwd=ROOT, env=env,
+                            stdout=lf, stderr=subprocess.STDOUT)
 
 
 def main(argv=None) -> int:
