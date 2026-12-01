@@ -722,6 +722,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_loop_gate(arm, bool((defn.raw or {}).get("requires_loop")), cwd, record)
     enforce_engine_deliverable(arm, cwd, record)
     enforce_deliverable_schema(arm, cwd, record)
+    enforce_accuracy(arm, cwd, record)
 
     record["artifacts"] = _collect_artifacts(cwd)
     _write_attempt_meta(cwd, record, prompt)
@@ -1124,6 +1125,122 @@ def _engine_recheck(cwd: str, record: dict) -> dict:
               file=sys.stderr, flush=True)
     return record
 
+
+
+
+def enforce_accuracy(arm: str, cwd: str, record: dict) -> dict:
+    """用任务自带的 `reference.py` 校验交付实现的**数值正确性**。
+
+    为什么必须加（2026-12-01 实测）：A 臂在 moe-layer-l1 上交了一份 schema 完全合规、
+    计时 0.509 ms（比 lightop 基线 0.943 还快）的产物，但**输出是错的**：
+    对 reference 的 cos = -0.008、max_abs = 119。没有这道门，三臂比的就是
+    「谁算错得更快」。kernel 型题在这之前只有 schema 门，没有任何数值检查。
+    """
+    import glob
+    import importlib.util
+    import json
+    import os
+    import sys
+
+    task = record.get("task")
+    tdir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "tasks", str(task))
+    ref_path = os.path.join(tdir, "reference.py")
+    defn_path = os.path.join(tdir, "definition.json")
+    if not (os.path.isfile(ref_path) and os.path.isfile(defn_path)):
+        record["accuracy"] = {"ok": None, "why": "任务没有 reference.py，跳过"}
+        return record
+    paths = (glob.glob(os.path.join(cwd, "results", "bench_std.json"))
+             + glob.glob(os.path.join(cwd, "*", "results", "bench_std.json")))
+    if not paths:
+        record["accuracy"] = {"ok": None, "why": "没有 bench_std.json"}
+        return record
+    try:
+        doc = json.loads(open(paths[0], encoding="utf-8").read())
+        defn = json.loads(open(defn_path, encoding="utf-8").read())
+    except (OSError, ValueError) as e:
+        record["accuracy"] = {"ok": False, "why": "读文件失败：%s" % e}
+        return record
+
+    impl = str(doc.get("impl") or "").split("—")[0].strip()
+    if not impl or ":" not in impl:
+        record["accuracy"] = {"ok": False, "why": "impl 不是 file:entry"}
+        return record
+    rel, entry = impl.rsplit(":", 1)
+    rel, entry = rel.strip(), entry.strip()
+    ipath = rel if os.path.isabs(rel) else os.path.join(cwd, rel)
+    if not os.path.isfile(ipath):
+        record["accuracy"] = {"ok": False, "why": "impl 文件不存在：%s" % rel}
+        return record
+
+    wa = {"g": None}
+
+    def _notimpl(*a, **k):
+        raise NotImplementedError
+
+    wa["g"] = _notimpl  # 占位，避免 flake 报未使用
+
+    try:
+        import torch
+
+        def _load(path, name):
+            spec = importlib.util.spec_from_file_location(name, path)
+            m = importlib.util.module_from_spec(spec)
+            sys.modules[name] = m
+            spec.loader.exec_module(m)
+            return m
+
+        refm = _load(ref_path, "_acc_ref")
+        implm = _load(ipath, "_acc_impl")
+        fn = getattr(implm, entry, None)
+        if not callable(fn):
+            record["accuracy"] = {"ok": False, "why": "impl 入口 %r 不可调用" % entry}
+            return record
+
+        axes = dict((defn.get("axes") or {}))
+        mval = None
+        for s in doc.get("shapes") or []:
+            ax = s.get("axes") or {}
+            if "M" in ax:
+                mval = int(ax["M"])
+                break
+        if mval is None:
+            mval = 2048
+        shape_of = {}
+        for axis, spec_ in axes.items():
+            if spec_.get("type") == "const":
+                shape_of[axis] = int(spec_["value"])
+            elif axis == "M":
+                shape_of[axis] = mval
+        torch.manual_seed(0)
+        args = []
+        for nm, spec_ in (defn.get("inputs") or {}).items():
+            dims = [shape_of[a] for a in spec_["shape"]]
+            dt = getattr(torch, str(spec_["dtype"]))
+            t = torch.randn(*dims, device="cuda")
+            if dt in (torch.bfloat16, torch.float16):
+                t = t * 0.1
+            args.append(t.to(dt))
+        with torch.no_grad():
+            got = fn(*args)
+            want = refm.reference(*args)
+        got_f, want_f = got.float(), want.float()
+        cos = float((got_f.flatten() @ want_f.flatten())
+                    / (got_f.norm() * want_f.norm()))
+        max_abs = float((got_f - want_f).abs().max())
+        ok = cos >= 0.99
+        record["accuracy"] = {"ok": ok, "cos": round(cos, 6), "max_abs": max_abs,
+                              "M": mval, "impl": impl}
+        if not ok and str(record.get("status")) == "ok":
+            record["status"] = "invalid:accuracy"
+            record["note"] = ("实现输出与 reference 不符：cos=%.6f（门槛 0.99）、"
+                              "max_abs=%.4g —— 数字不可用" % (cos, max_abs))
+    except Exception as e:                               # noqa: BLE001
+        record["accuracy"] = {"ok": False, "why": "%s: %s" % (type(e).__name__, e)}
+        if str(record.get("status")) == "ok":
+            record["status"] = "invalid:accuracy"
+            record["note"] = "精度门跑不起来：%s" % e
+    return record
 
 
 def enforce_deliverable_schema(arm: str, cwd: str, record: dict) -> dict:
