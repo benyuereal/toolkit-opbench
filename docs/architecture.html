@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>toolkit-opbench 架构图</title>
+<style>
+  :root {
+    --bg: #f7f9fc;
+    --panel: #ffffff;
+    --ink: #1f2937;
+    --muted: #5b6b7f;
+    --line: #c9d6e6;
+    --blue: #2f6fb3;
+    --blue-bg: #eaf2fb;
+    --green: #2f7d4f;
+    --green-bg: #e9f6ee;
+    --red: #b4483f;
+    --red-bg: #fbeceb;
+    --amber: #9a6a1c;
+    --amber-bg: #fdf4e3;
+    --violet: #6650a8;
+    --violet-bg: #f0ecfa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 24px 56px;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 15px;
+    line-height: 1.65;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 8px; letter-spacing: .01em; }
+  .lead {
+    margin: 0 0 10px;
+    padding: 14px 18px;
+    background: var(--blue-bg);
+    border-left: 4px solid var(--blue);
+    border-radius: 6px;
+    font-size: 16px;
+  }
+  .meta { color: var(--muted); font-size: 13px; margin: 0 0 26px; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 18px 18px 10px;
+    margin: 0 0 26px;
+    box-shadow: 0 1px 2px rgba(31, 41, 55, .04);
+  }
+  .panel h2 { font-size: 18px; margin: 0 0 4px; }
+  .panel .hint { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+  svg { display: block; width: 100%; height: auto; }
+  .node text, .note text, .lane text, .grp-title { font-family: inherit; }
+  .node text { font-size: 13px; fill: var(--ink); }
+  .node.small text { font-size: 11px; }
+  .node-title { font-weight: 600; }
+  .grp-title { font-size: 13px; font-weight: 600; fill: #33465c; }
+  .note text { font-size: 12px; fill: var(--ink); }
+  .edge { fill: none; stroke: #6b7f96; stroke-width: 1.6; }
+  .edge.dashed { stroke-dasharray: 5 4; }
+  .edge.thin { stroke-width: 1.2; }
+  .edge-label { font-size: 11.5px; fill: #475a70; }
+  .seq-label { font-size: 12px; fill: #33465c; }
+  .lane-line { stroke: #b9c7d8; stroke-width: 1.2; stroke-dasharray: 4 5; }
+  .lane-head { fill: #eaf2fb; stroke: #8fb0d4; stroke-width: 1.2; }
+  .selfbox { fill: none; stroke: #6b7f96; stroke-width: 1.4; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; vertical-align: top; text-align: left; }
+  th { background: #eef3f9; font-weight: 600; }
+  td code, p code, li code { background: #f1f4f8; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+  .ok { color: var(--green); font-weight: 600; }
+  .bad { color: var(--red); font-weight: 600; }
+  .warn { color: var(--amber); font-weight: 600; }
+  .readme {
+    background: #f2f6fa;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px 18px;
+    font-size: 14px;
+  }
+  .readme h2 { font-size: 17px; margin: 0 0 6px; }
+  .readme ol { margin: 0; padding-left: 22px; }
+  .readme li { margin: 3px 0; }
+  .footer { color: var(--muted); font-size: 12.5px; margin-top: 18px; }
+  a { color: var(--blue); }
+  .toc {
+    display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline;
+    margin: 0 0 26px; padding: 10px 14px;
+    background: #ffffff; border: 1px solid var(--line); border-radius: 8px;
+    font-size: 13.5px;
+  }
+  .toc strong { margin-right: 4px; }
+  .toc a { text-decoration: none; border-bottom: 1px dashed #9fb3c8; }
+  .toc a:hover { border-bottom-style: solid; }
+  .duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 14px; }
+  .schem {
+    border: 1px solid var(--line); border-radius: 8px;
+    background: #fbfcfe; padding: 10px 12px 6px;
+  }
+  .schem h3 { font-size: 14px; margin: 0 0 4px; color: #33465c; }
+  .schem p { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+  .s-label { font-size: 11.5px; fill: #33465c; }
+  .s-small { font-size: 10.5px; fill: #475a70; }
+  @keyframes dashflow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -32; } }
+  .flow { stroke-dasharray: 9 7; animation: dashflow 1.1s linear infinite; }
+  .mover { fill: var(--blue); opacity: .9; }
+  @media (prefers-reduced-motion: reduce) {
+    .flow { animation: none; stroke-dasharray: none; }
+    .mover { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>toolkit-opbench 架构图</h1>
+  <section id="overview">
+    <p class="lead"><strong>一句话定位：</strong>三臂多臂评测台——同一道题、同一份题面、同一套预算，交给装备不同的 agent 各跑一遍，再用同一口径判分、比较。</p>
+    <p class="meta">与 <a href="ARCHITECTURE.md">ARCHITECTURE.md</a> 内容对齐。图中函数名、字段名均来自仓库代码（<code>harness/launch.py</code>、<code>harness/arms/</code>、<code>bench/</code>）。</p>
+  </section>
+
+  <nav class="toc" aria-label="目录">
+    <strong>目录</strong>
+    <a href="#overview">定位</a>
+    <a href="#components">① 组件图</a>
+    <a href="#sequence">② 三臂运行时序</a>
+    <a href="#schematics">②' 示意图</a>
+    <a href="#gates">③ 判据图</a>
+    <a href="#contract">④ 题面契约表</a>
+    <a href="#reading">怎么读</a>
+  </nav>
+
+  <!-- ============================================================ PANEL 1 -->
+  <section class="panel" id="components">
+    <h2>① 组件图</h2>
+    <p class="hint">题面契约是唯一输入；入口脚本决定并行方式；launch.py 负责单臂执行与判定；bench/ 只提供可 import 的测量、检查、评分原语；产物由 collect.py 汇总。</p>
+    <svg viewBox="0 0 1200 820" role="img" aria-label="组件图">
+      <defs>
+        <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+          <path d="M0,0 L9,3 L0,6 Z" fill="#6b7f96"></path>
+        </marker>
+      </defs>
+
+      <!-- G1 -->
+      <rect x="16" y="16" width="280" height="600" rx="10" fill="#f4f7fb" stroke="#c9d6e6"></rect>
+      <text class="grp-title" x="32" y="40">题面与存档</text>
+      <rect x="32" y="52" width="248" height="80" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="44" y="72"><tspan x="44">tasks/&lt;task&gt;/</tspan><tspan x="44" dy="18">definition.json · task.md</tspan><tspan x="44" dy="18">workload.jsonl · reference.py</tspan></text>
+      <rect x="32" y="146" width="248" height="62" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="44" y="168"><tspan x="44">suites/*.yaml</tspan><tspan x="44" dy="18">(task, arm, budget) 队列</tspan></text>
+      <rect x="32" y="222" width="248" height="62" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="44" y="244"><tspan x="44">baselines/&lt;task&gt;.json</tspan><tspan x="44" dy="18">T_b / T_sol 存档</tspan></text>
+      <rect x="32" y="298" width="248" height="74" rx="7" fill="#fdf4e3" stroke="#d8b46a"></rect>
+      <text class="note" x="44" y="318"><tspan x="44">由 baseline.py 写入；</tspan><tspan x="44" dy="17">measure_spec.py 从中固</tspan><tspan x="44" dy="17">化测量口径并注入 prompt。</tspan></text>
+      <rect x="32" y="386" width="248" height="92" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="44" y="406"><tspan x="44">tasks 的 kernel 六件套</tspan><tspan x="44" dy="18">task.md · definition.json</tspan><tspan x="44" dy="18">workload.jsonl · reference.py</tspan><tspan x="44" dy="18">check.py · expect.md</tspan></text>
+      <rect x="32" y="492" width="248" height="92" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="44" y="512"><tspan x="44">judgment 三件套</tspan><tspan x="44" dy="18">task.md · definition.json</tspan><tspan x="44" dy="18">expect.md</tspan><tspan x="44" dy="18">（无 reference.py）</tspan></text>
+
+      <!-- G2 -->
+      <rect x="312" y="16" width="300" height="200" rx="10" fill="#f4f7fb" stroke="#c9d6e6"></rect>
+      <text class="grp-title" x="328" y="40">入口</text>
+      <rect x="328" y="52" width="268" height="62" rx="7" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+      <text class="node" x="340" y="74"><tspan x="340" class="node-title">harness/launch_arms.sh</tspan><tspan x="340" dy="18">并行起多臂 · 自动挑空闲卡</tspan></text>
+      <rect x="328" y="128" width="268" height="62" rx="7" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+      <text class="node" x="340" y="150"><tspan x="340" class="node-title">harness/parallel_run.py</tspan><tspan x="340" dy="18">跨题并行 · 同题三臂同卡串行</tspan></text>
+
+      <!-- G3 -->
+      <rect x="628" y="16" width="356" height="600" rx="10" fill="#f4f7fb" stroke="#c9d6e6"></rect>
+      <text class="grp-title" x="644" y="40">harness/ 实验驱动</text>
+      <rect x="644" y="52" width="324" height="90" rx="7" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+      <text class="node" x="656" y="72"><tspan x="656" class="node-title">harness/launch.py</tspan><tspan x="656" dy="18">单臂执行器：staging / 用户隔离</tspan><tspan x="656" dy="18">budget / resume / meta.json</tspan><tspan x="656" dy="18">交付物判定</tspan></text>
+      <rect x="644" y="156" width="324" height="66" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="656" y="178"><tspan x="656" class="node-title">harness/arms/{a,b,c,skillhub}.py</tspan><tspan x="656" dy="18">USER · CLAUDE.md · plugin 注入</tspan></text>
+      <rect x="644" y="236" width="324" height="52" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="656" y="258"><tspan x="656" class="node-title">harness/measure_spec.py</tspan><tspan x="656" dy="18">统一测量口径注入 prompt</tspan></text>
+      <rect x="644" y="302" width="324" height="42" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="656" y="327"><tspan x="656">harness/recheck.py · A/D 同口径复测</tspan></text>
+      <rect x="644" y="358" width="324" height="42" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="656" y="383"><tspan x="656">harness/verify.py · 提交实现交替复测</tspan></text>
+      <rect x="644" y="414" width="324" height="52" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node" x="656" y="436"><tspan x="656" class="node-title">harness/collect.py</tspan><tspan x="656" dy="18">runs → reports + Δ</tspan></text>
+      <rect x="644" y="480" width="156" height="64" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node small" x="656" y="500"><tspan x="656">harness/baseline.py</tspan><tspan x="656" dy="17">T_b / T_sol 建档</tspan></text>
+      <rect x="812" y="480" width="156" height="64" rx="7" fill="#ffffff" stroke="#8fb0d4"></rect>
+      <text class="node small" x="824" y="500"><tspan x="824">implementations.py</tspan><tspan x="824" dy="17">厂商实现适配器</tspan></text>
+      <rect x="644" y="558" width="324" height="42" rx="7" fill="#f0ecfa" stroke="#9a8ac8"></rect>
+      <text class="node small" x="656" y="583"><tspan x="656">harness/multi/ · N 臂编排（suite / dispatch / progress）</tspan></text>
+
+      <!-- G4 -->
+      <rect x="992" y="16" width="192" height="600" rx="10" fill="#f4f7fb" stroke="#c9d6e6"></rect>
+      <text class="grp-title" x="1004" y="40">bench/ 测量原语</text>
+      <rect x="1006" y="52" width="164" height="82" rx="7" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+      <text class="node small" x="1016" y="72"><tspan x="1016">bench/data/</tspan><tspan x="1016" dy="17">definition · workload</tspan><tspan x="1016" dy="17">solution · trace</tspan></text>
+      <rect x="1006" y="146" width="164" height="60" rx="7" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+      <text class="node small" x="1016" y="168"><tspan x="1016">bench/hw/</tspan><tspan x="1016" dy="17">dcu · constants</tspan></text>
+      <rect x="1006" y="218" width="164" height="60" rx="7" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+      <text class="node small" x="1016" y="240"><tspan x="1016">bench/timing/</tspan><tspan x="1016" dy="17">event · flush · stats</tspan></text>
+      <rect x="1006" y="290" width="164" height="82" rx="7" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+      <text class="node small" x="1016" y="310"><tspan x="1016">bench/check/</tspan><tspan x="1016" dy="17">correctness · integrity</tspan><tspan x="1016" dy="17">leak · hallucination</tspan></text>
+      <rect x="1006" y="384" width="164" height="82" rx="7" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+      <text class="node small" x="1016" y="404"><tspan x="1016">bench/score/</tspan><tspan x="1016" dy="17">ratio · sol_like</tspan><tspan x="1016" dy="17">judgment · perf</tspan></text>
+      <rect x="1006" y="478" width="164" height="82" rx="7" fill="#fdf4e3" stroke="#d8b46a"></rect>
+      <text class="note" x="1016" y="498"><tspan x="1016">只提供可 import 的</tspan><tspan x="1016" dy="16">原语；实验逻辑</tspan><tspan x="1016" dy="16">一律留在 harness/。</tspan></text>
+
+      <!-- G5 -->
+      <rect x="16" y="636" width="1168" height="164" rx="10" fill="#f4f7fb" stroke="#c9d6e6"></rect>
+      <text class="grp-title" x="32" y="660">运行产物（runs/ 在 .gitignore 里；A/C/D 带独立用户，实际写在 /tmp/opbench-run/）</text>
+      <rect x="40" y="674" width="520" height="70" rx="7" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+      <text class="node" x="52" y="696"><tspan x="52">arm-X/&lt;task&gt;/attempt-N/ · meta.json · prompt.txt</tspan><tspan x="52" dy="18">交付物：results/bench_std.json 或 report.md</tspan><tspan x="52" dy="18">B 臂写仓库内 runs/，A/C/D 写 /tmp/opbench-run/</tspan></text>
+      <rect x="600" y="674" width="260" height="70" rx="7" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+      <text class="node" x="612" y="696"><tspan x="612">reports/</tspan><tspan x="612" dy="18">report.md · report.json</tspan><tspan x="612" dy="18">multi-artifacts / multi-state</tspan></text>
+      <rect x="890" y="674" width="270" height="70" rx="7" fill="#fdf4e3" stroke="#d8b46a"></rect>
+      <text class="note" x="902" y="696"><tspan x="902">collect.py 只读 attempt-1；</tspan><tspan x="902" dy="17">不读 agent 自述，只读</tspan><tspan x="902" dy="17">report / results / meta。</tspan></text>
+
+      <!-- edges -->
+      <path class="edge" d="M280,92 L638,92" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M280,176 L616,176 L616,120 L638,120" marker-end="url(#arrow)"></path>
+      <path class="edge dashed" d="M280,190 L608,190 L608,579 L638,579" marker-end="url(#arrow)"></path>
+      <path class="edge dashed" d="M280,253 L638,262" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M596,84 L638,84" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M596,160 L638,112" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M806,142 L806,150" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M968,82 L1002,82" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M968,112 L1002,164" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M644,128 L620,128 L620,696 L566,696" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M644,480 L620,480 L620,248 L284,248" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M644,500 L634,500" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M800,508 L808,508" marker-end="url(#arrow)"></path>
+      <path class="edge dashed" d="M644,323 L620,323 L620,716 L566,716" marker-end="url(#arrow)"></path>
+      <path class="edge dashed" d="M644,379 L610,379 L610,736 L566,736" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M968,440 L998,330" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M968,458 L998,420" marker-end="url(#arrow)"></path>
+      <path class="edge" d="M968,458 L1002,708 L866,708" marker-end="url(#arrow)"></path>
+    </svg>
+  </section>
+
+  <!-- ============================================================ PANEL 2 -->
+  <section class="panel" id="sequence">
+    <h2>② 一次三臂运行的时序</h2>
+    <p class="hint">launch_arms.sh 为每个臂起一个 launch.py 进程并绑一张卡；每个 launch.py 以 arm 用户起 claude；agent 落盘后由判据函数写 meta.json，最后 collect.py 只读 attempt-1。</p>
+    <svg viewBox="0 0 1200 830" role="img" aria-label="三臂运行时序图">
+      <defs>
+        <marker id="sarrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+          <path d="M0,0 L9,3 L0,6 Z" fill="#5b6b7f"></path>
+        </marker>
+      </defs>
+
+      <!-- lane heads -->
+      <rect class="lane-head" x="40" y="18" width="110" height="44" rx="7"></rect>
+      <text class="seq-label" x="95" y="46" text-anchor="middle">操作者</text>
+      <rect class="lane-head" x="200" y="18" width="150" height="44" rx="7"></rect>
+      <text class="seq-label" x="275" y="46" text-anchor="middle">launch_arms.sh</text>
+      <rect class="lane-head" x="400" y="18" width="150" height="44" rx="7"></rect>
+      <text class="seq-label" x="475" y="46" text-anchor="middle">launch.py</text>
+      <rect class="lane-head" x="620" y="18" width="180" height="44" rx="7"></rect>
+      <text class="seq-label" x="710" y="46" text-anchor="middle">claude / agent</text>
+      <rect class="lane-head" x="860" y="18" width="160" height="44" rx="7"></rect>
+      <text class="seq-label" x="940" y="46" text-anchor="middle">判据 + meta</text>
+      <rect class="lane-head" x="1060" y="18" width="110" height="44" rx="7"></rect>
+      <text class="seq-label" x="1115" y="46" text-anchor="middle">collect.py</text>
+
+      <!-- lifelines -->
+      <line class="lane-line" x1="95" y1="62" x2="95" y2="790"></line>
+      <line class="lane-line" x1="275" y1="62" x2="275" y2="790"></line>
+      <line class="lane-line" x1="475" y1="62" x2="475" y2="790"></line>
+      <line class="lane-line" x1="710" y1="62" x2="710" y2="790"></line>
+      <line class="lane-line" x1="940" y1="62" x2="940" y2="790"></line>
+      <line class="lane-line" x1="1115" y1="62" x2="1115" y2="790"></line>
+
+      <!-- messages -->
+      <path class="edge flow" stroke-dasharray="9 7" d="M95,105 L271,105" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="105" y="97">--task &lt;id&gt; --arms A,C,D --budget &lt;s&gt;</text>
+
+      <path class="selfbox flow" stroke-dasharray="9 7" d="M275,130 L325,130 L325,158 L279,158" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="333" y="141"><tspan x="333">hy-smi 挑 N 张空闲卡</tspan><tspan x="333" dy="14">（HCU &lt; 20%）</tspan></text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M275,205 L471,205" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="285" y="197">OPBENCH_DEVICE=卡 i；每臂一进程并行</text>
+
+      <path class="selfbox flow" stroke-dasharray="9 7" d="M475,225 L525,225 L525,253 L479,253" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="533" y="233"><tspan x="533">assert_arms_comparable()</tspan><tspan x="533" dy="14">guard_answer_readable()</tspan></text>
+
+      <path class="selfbox flow" stroke-dasharray="9 7" d="M475,275 L525,275 L525,313 L479,313" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="533" y="286"><tspan x="533">prepare_cwd() / isolated_cwd()</tspan><tspan x="533" dy="14">stage_files() + measure_spec</tspan></text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M475,350 L706,350" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="485" y="342"><tspan x="485">claude -p；prompt 走 stdin</tspan><tspan x="485" dy="14">--plugin-dir / CLAUDE.md / --allowedTools</tspan></text>
+
+      <path class="selfbox flow" stroke-dasharray="9 7" d="M710,378 L760,378 L760,416 L714,416" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="768" y="390"><tspan x="768">agent 写 impl / scripts/</tspan><tspan x="768" dy="14">/ results/</tspan></text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M710,448 L479,448" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="489" y="440">results/bench_std.json 或 report.md</text>
+
+      <path class="selfbox flow" stroke-dasharray="9 7" d="M475,468 L525,468 L525,496 L479,496" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="533" y="486">_execute()：无交付物则 --resume 续跑</text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M475,528 L936,528" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="485" y="520"><tspan x="485">enforce_loop_gate() → enforce_engine_deliverable()</tspan><tspan x="485" dy="14">→ enforce_deliverable_schema()</tspan></text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M940,576 L479,576" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="489" y="568"><tspan x="489">status / loop_evidence / engine_evidence</tspan><tspan x="489" dy="14">/ deliverable_schema</tspan></text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M475,620 L936,620" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="485" y="612">_write_attempt_meta() + _append_trace()</text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M475,665 L279,665" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="289" y="657">退出码：status == ok ? 0 : 1</text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M275,705 L99,705" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="109" y="697">各臂日志 /tmp/opb_&lt;task&gt;_&lt;arm&gt;.log</text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M95,748 L1111,748" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="105" y="740">collect(runs, /tmp/opbench-run)；只读 attempt-1，不读 agent 自述</text>
+
+      <path class="edge flow" stroke-dasharray="9 7" d="M1115,782 L1115,776" marker-end="url(#sarrow)"></path>
+      <text class="seq-label" x="900" y="802">输出 reports/report.md + report.json + Δ</text>
+    </svg>
+  </section>
+
+  <!-- ============================================================ SCHEMATICS -->
+  <section class="panel" id="schematics">
+    <h2>②' 示意图</h2>
+    <p class="hint">三张内联 SVG 示意图，分别对应两种跑批拓扑和一份产物的门禁路径。静态可读，不依赖动画。</p>
+
+    <div class="duo">
+      <div class="schem">
+        <h3>三臂各占一张卡，同时开始（launch_arms.sh）</h3>
+        <p>每个臂一个 launch.py 进程；OPBENCH_DEVICE 绑定不同卡，三臂同 budget。</p>
+        <svg viewBox="0 0 560 250" role="img" aria-label="三臂各占一卡并行示意图">
+          <defs>
+            <marker id="sm1" markerWidth="9" markerHeight="9" refX="8" refY="2.5" orient="auto">
+              <path d="M0,0 L8,2.5 L0,5 Z" fill="#5b6b7f"></path>
+            </marker>
+          </defs>
+          <line x1="70" y1="214" x2="540" y2="214" stroke="#8fa3b8" stroke-width="1.2" marker-end="url(#sm1)"></line>
+          <text class="s-small" x="496" y="232">时间</text>
+          <line x1="160" y1="42" x2="160" y2="214" stroke="#c0a05a" stroke-width="1.2" stroke-dasharray="4 4"></line>
+          <text class="s-small" x="120" y="36">同时开始</text>
+          <line x1="460" y1="42" x2="460" y2="214" stroke="#c0a05a" stroke-width="1.2" stroke-dasharray="4 4"></line>
+          <text class="s-small" x="424" y="36">budget 到点</text>
+
+          <text class="s-label" x="8" y="80">A 裸 CC</text>
+          <rect x="72" y="58" width="66" height="26" rx="5" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+          <text class="s-small" x="105" y="75" text-anchor="middle">卡 3</text>
+          <rect x="160" y="56" width="300" height="28" rx="5" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+          <text class="s-small" x="310" y="75" text-anchor="middle">launch.py + claude + agent</text>
+
+          <text class="s-label" x="8" y="130">B 库清单</text>
+          <rect x="72" y="108" width="66" height="26" rx="5" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+          <text class="s-small" x="105" y="125" text-anchor="middle">卡 4</text>
+          <rect x="160" y="106" width="300" height="28" rx="5" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+          <text class="s-small" x="310" y="125" text-anchor="middle">launch.py + claude + agent</text>
+
+          <text class="s-label" x="8" y="180">C skill</text>
+          <rect x="72" y="158" width="66" height="26" rx="5" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+          <text class="s-small" x="105" y="175" text-anchor="middle">卡 5</text>
+          <rect x="160" y="156" width="300" height="28" rx="5" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+          <text class="s-small" x="310" y="175" text-anchor="middle">launch.py + claude + agent</text>
+
+          <text class="s-small" x="8" y="244">并行度 = 臂数；代价是臂间可能争抢 HBM 带宽。</text>
+        </svg>
+      </div>
+
+      <div class="schem">
+        <h3>同题三臂同卡串行，不同题并行（parallel_run.py）</h3>
+        <p>一题一张卡；同一道题的 A/B/C 在同卡上串行，Δ 不含卡间差异。</p>
+        <svg viewBox="0 0 560 250" role="img" aria-label="同题同卡串行示意图">
+          <defs>
+            <marker id="sm2" markerWidth="9" markerHeight="9" refX="8" refY="2.5" orient="auto">
+              <path d="M0,0 L8,2.5 L0,5 Z" fill="#5b6b7f"></path>
+            </marker>
+          </defs>
+          <line x1="60" y1="204" x2="540" y2="204" stroke="#8fa3b8" stroke-width="1.2" marker-end="url(#sm2)"></line>
+          <text class="s-small" x="496" y="222">时间</text>
+
+          <text class="s-label" x="8" y="78">卡 3</text>
+          <text class="s-small" x="62" y="42">题 1：三臂串行</text>
+          <rect x="62" y="54" width="130" height="30" rx="5" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+          <text class="s-small" x="127" y="73" text-anchor="middle">题1 / A</text>
+          <rect x="197" y="54" width="130" height="30" rx="5" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+          <text class="s-small" x="262" y="73" text-anchor="middle">题1 / B</text>
+          <rect x="332" y="54" width="130" height="30" rx="5" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+          <text class="s-small" x="397" y="73" text-anchor="middle">题1 / C</text>
+
+          <text class="s-label" x="8" y="158">卡 4</text>
+          <text class="s-small" x="62" y="122">题 2：三臂串行</text>
+          <rect x="62" y="134" width="130" height="30" rx="5" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+          <text class="s-small" x="127" y="153" text-anchor="middle">题2 / A</text>
+          <rect x="197" y="134" width="130" height="30" rx="5" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+          <text class="s-small" x="262" y="153" text-anchor="middle">题2 / B</text>
+          <rect x="332" y="134" width="130" height="30" rx="5" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+          <text class="s-small" x="397" y="153" text-anchor="middle">题2 / C</text>
+
+          <text class="s-small" x="8" y="232">并行度 = min(题数, 空闲卡数)；两题同时跑，三臂各自串行。</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="schem" style="margin-top:14px;">
+      <h3>一份产物过四道门</h3>
+      <p>主链路是 产物 → 门 0 → 门 1 → 门 2 → 门 3 → 分数；任一红门把 status 改成 invalid，先命中者定 status。</p>
+      <svg viewBox="0 0 1160 235" role="img" aria-label="产物过四道门示意图">
+        <defs>
+          <marker id="sm3" markerWidth="9" markerHeight="9" refX="8" refY="2.5" orient="auto">
+            <path d="M0,0 L8,2.5 L0,5 Z" fill="#5b6b7f"></path>
+          </marker>
+          <marker id="sm3r" markerWidth="9" markerHeight="9" refX="8" refY="2.5" orient="auto">
+            <path d="M0,0 L8,2.5 L0,5 Z" fill="#b4483f"></path>
+          </marker>
+        </defs>
+        <text class="s-label" x="20" y="30">主链路：产物 → 四道门 → 分数</text>
+
+        <rect x="20" y="66" width="150" height="70" rx="7" fill="#fdf4e3" stroke="#d8b46a"></rect>
+        <text class="s-label" x="95" y="92" text-anchor="middle">产物</text>
+        <text class="s-small" x="95" y="110" text-anchor="middle">bench_std.json</text>
+        <text class="s-small" x="95" y="125" text-anchor="middle">或 report.md</text>
+
+        <path class="edge flow" stroke-dasharray="9 7" d="M170,101 L196,101" marker-end="url(#sm3)"></path>
+
+        <rect x="200" y="66" width="150" height="70" rx="7" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+        <text class="s-label" x="275" y="90" text-anchor="middle">门 0 有交付物</text>
+        <text class="s-small" x="275" y="108" text-anchor="middle">_has_deliverable</text>
+        <text class="s-small" x="275" y="124" text-anchor="middle">results/*.json · report.md</text>
+
+        <path class="edge flow" stroke-dasharray="9 7" d="M350,101 L386,101" marker-end="url(#sm3)"></path>
+
+        <rect x="390" y="66" width="150" height="70" rx="7" fill="#f0ecfa" stroke="#9a8ac8"></rect>
+        <text class="s-label" x="465" y="90" text-anchor="middle">门 1 loop</text>
+        <text class="s-small" x="465" y="108" text-anchor="middle">enforce_loop_gate</text>
+        <text class="s-small" x="465" y="124" text-anchor="middle">runs/loop/*.jsonl</text>
+
+        <path class="edge flow" stroke-dasharray="9 7" d="M540,101 L576,101" marker-end="url(#sm3)"></path>
+
+        <rect x="580" y="66" width="150" height="70" rx="7" fill="#f0ecfa" stroke="#9a8ac8"></rect>
+        <text class="s-label" x="655" y="90" text-anchor="middle">门 2 engine</text>
+        <text class="s-small" x="655" y="108" text-anchor="middle">enforce_engine_deliverable</text>
+        <text class="s-small" x="655" y="124" text-anchor="middle">detail.generated_by</text>
+
+        <path class="edge flow" stroke-dasharray="9 7" d="M730,101 L766,101" marker-end="url(#sm3)"></path>
+
+        <rect x="770" y="66" width="150" height="70" rx="7" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+        <text class="s-label" x="845" y="90" text-anchor="middle">门 3 schema</text>
+        <text class="s-small" x="845" y="108" text-anchor="middle">enforce_deliverable_schema</text>
+        <text class="s-small" x="845" y="124" text-anchor="middle">shapes[] · uuid · impl</text>
+
+        <path class="edge flow" stroke-dasharray="9 7" d="M920,101 L966,101" marker-end="url(#sm3)"></path>
+
+        <rect x="970" y="66" width="170" height="70" rx="7" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+        <text class="s-label" x="1055" y="92" text-anchor="middle">算进分数</text>
+        <text class="s-small" x="1055" y="110" text-anchor="middle">meta.json → collect.py</text>
+        <text class="s-small" x="1055" y="125" text-anchor="middle">reports/ 与 Δ</text>
+
+        <path d="M275,136 L275,162" stroke="#b4483f" stroke-width="1.4" marker-end="url(#sm3r)"></path>
+        <path d="M465,136 L465,162" stroke="#b4483f" stroke-width="1.4" marker-end="url(#sm3r)"></path>
+        <path d="M655,136 L655,162" stroke="#b4483f" stroke-width="1.4" marker-end="url(#sm3r)"></path>
+        <path d="M845,136 L845,162" stroke="#b4483f" stroke-width="1.4" marker-end="url(#sm3r)"></path>
+
+        <text class="s-small" x="275" y="180" text-anchor="middle" fill="#b4483f">stalled</text>
+        <text class="s-small" x="275" y="195" text-anchor="middle" fill="#b4483f">invalid:no_deliverable</text>
+        <text class="s-small" x="465" y="180" text-anchor="middle" fill="#b4483f">invalid:no_loop_evidence</text>
+        <text class="s-small" x="655" y="180" text-anchor="middle" fill="#b4483f">invalid:no_engine_evidence</text>
+        <text class="s-small" x="845" y="180" text-anchor="middle" fill="#b4483f">invalid:deliverable_schema</text>
+
+        <text class="s-small" x="20" y="224">门 1 / 门 2 只对 C 臂生效；门 3 对所有臂生效，但只在 bench_std.json 存在时判 invalid。</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ============================================================ PANEL 3 -->
+  <section class="panel" id="gates">
+    <h2>③ 判据图：一份产物如何被算进分数</h2>
+    <p class="hint">按 <code>harness/launch.py:run_one()</code> 的实际执行顺序：有交付物 →（C 臂）loop →（C 臂）engine →（所有臂）schema。每个门只在 <code>status == "ok"</code> 时才有权改写 status。</p>
+    <svg viewBox="0 0 1200 960" role="img" aria-label="判据流程图">
+      <defs>
+        <marker id="farrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+          <path d="M0,0 L9,3 L0,6 Z" fill="#6b7f96"></path>
+        </marker>
+      </defs>
+
+      <rect x="290" y="24" width="420" height="50" rx="8" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+      <text class="node" x="500" y="54" text-anchor="middle">agent 结束一轮，磁盘上已有文件</text>
+
+      <rect x="290" y="100" width="420" height="86" rx="8" fill="#ffffff" stroke="#2f6fb3"></rect>
+      <text class="node" x="500" y="128" text-anchor="middle"><tspan x="500" class="node-title">门 0：_has_deliverable(cwd)</tspan><tspan x="500" dy="19">results/*.json · */results/*.json · report.md</tspan></text>
+
+      <rect x="760" y="100" width="400" height="86" rx="8" fill="#fdf4e3" stroke="#d8b46a"></rect>
+      <text class="note" x="774" y="124"><tspan x="774">否 → _execute() 续跑 --resume</tspan><tspan x="774" dy="17">MAX_RESUMES=12 · MAX_IDLE_RESUMES=3</tspan><tspan x="774" dy="17">耗尽后 status = stalled 或 invalid:no_deliverable</tspan></text>
+
+      <rect x="290" y="220" width="420" height="80" rx="8" fill="#ffffff" stroke="#9a8ac8"></rect>
+      <text class="node" x="500" y="248" text-anchor="middle"><tspan x="500" class="node-title">门 1：enforce_loop_gate()</tspan><tspan x="500" dy="19">条件：arm == C 且 requires_loop == true</tspan></text>
+
+      <rect x="290" y="334" width="420" height="80" rx="8" fill="#ffffff" stroke="#9a8ac8"></rect>
+      <text class="node" x="500" y="362" text-anchor="middle"><tspan x="500" class="node-title">_loop_evidence(cwd)</tspan><tspan x="500" dy="19">存在 runs/loop/*.jsonl ?</tspan></text>
+
+      <rect x="760" y="334" width="400" height="80" rx="8" fill="#fbeceb" stroke="#b4483f"></rect>
+      <text class="note" x="774" y="356"><tspan x="774">否 → status = invalid:no_loop_evidence</tspan><tspan x="774" dy="17">record.loop_evidence = []</tspan><tspan x="774" dy="17">record.note 写明没走 loop.py</tspan></text>
+
+      <rect x="290" y="448" width="420" height="64" rx="8" fill="#ffffff" stroke="#2f6fb3"></rect>
+      <text class="node" x="500" y="476" text-anchor="middle"><tspan x="500" class="node-title">arm == C ?</tspan><tspan x="500" dy="18">不是 C 则不跑 engine 门</tspan></text>
+
+      <rect x="290" y="546" width="420" height="86" rx="8" fill="#ffffff" stroke="#9a8ac8"></rect>
+      <text class="node" x="500" y="574" text-anchor="middle"><tspan x="500" class="node-title">门 2：enforce_engine_deliverable()</tspan><tspan x="500" dy="19">bench_std.json 的 detail.generated_by 非空 ?</tspan></text>
+
+      <rect x="760" y="546" width="400" height="86" rx="8" fill="#fbeceb" stroke="#b4483f"></rect>
+      <text class="note" x="774" y="568"><tspan x="774">否 → status = invalid:no_engine_evidence</tspan><tspan x="774" dy="17">record.engine_evidence = null</tspan><tspan x="774" dy="17">是 → record.engine_evidence = {path, generated_by}</tspan></text>
+
+      <rect x="290" y="666" width="420" height="96" rx="8" fill="#ffffff" stroke="#2f6fb3"></rect>
+      <text class="node" x="500" y="694" text-anchor="middle"><tspan x="500" class="node-title">门 3：enforce_deliverable_schema()</tspan><tspan x="500" dy="19">shapes[] 非空 · uuid 在 workload · median_ms 为数字</tspan><tspan x="500" dy="19">impl 非空；档数 ≥ workload 行数</tspan></text>
+
+      <rect x="760" y="666" width="400" height="96" rx="8" fill="#fbeceb" stroke="#b4483f"></rect>
+      <text class="note" x="774" y="688"><tspan x="774">否 → status = invalid:deliverable_schema</tspan><tspan x="774" dy="17">record.deliverable_schema = {ok: false, why}</tspan><tspan x="774" dy="17">没有 bench_std.json → {ok: null}，本门不判 invalid</tspan></text>
+
+      <rect x="290" y="796" width="420" height="54" rx="8" fill="#e9f6ee" stroke="#2f7d4f"></rect>
+      <text class="node" x="500" y="821" text-anchor="middle"><tspan x="500">record.deliverable_schema = {ok: true}</tspan><tspan x="500" dy="16">status 保持 ok</tspan></text>
+
+      <rect x="290" y="884" width="420" height="44" rx="8" fill="#eaf2fb" stroke="#2f6fb3"></rect>
+      <text class="node" x="500" y="911" text-anchor="middle">meta.json 落盘 → collect.py 只读 attempt-1 → 算进 reports/ 与 Δ</text>
+
+      <rect x="760" y="884" width="400" height="44" rx="8" fill="#fdf4e3" stroke="#d8b46a"></rect>
+      <text class="note" x="774" y="911" text-anchor="middle">门序是 loop → engine → schema；先命中者定 status</text>
+
+      <!-- vertical flow -->
+      <path class="edge flow" stroke-dasharray="9 7" d="M500,74 L500,96" marker-end="url(#farrow)"></path>
+      <path class="edge flow" stroke-dasharray="9 7" d="M500,186 L500,216" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="508" y="205">是</text>
+      <path class="edge flow" stroke-dasharray="9 7" d="M500,300 L500,330" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="508" y="319">是</text>
+      <path class="edge flow" stroke-dasharray="9 7" d="M500,414 L500,444" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="508" y="433">是</text>
+      <path class="edge flow" stroke-dasharray="9 7" d="M500,512 L500,542" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="508" y="531">是</text>
+      <path class="edge flow" stroke-dasharray="9 7" d="M500,632 L500,662" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="508" y="651">是</text>
+      <path class="edge flow" stroke-dasharray="9 7" d="M500,762 L500,792" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="508" y="781">合规</text>
+      <path class="edge flow" stroke-dasharray="9 7" d="M500,850 L500,880" marker-end="url(#farrow)"></path>
+
+      <circle class="mover" r="5" cx="0" cy="0">
+        <animateMotion dur="7s" repeatCount="indefinite" path="M500,74 L500,906"></animateMotion>
+      </circle>
+
+      <!-- failure branches -->
+      <path class="edge" d="M710,143 L756,143" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="718" y="135">否</text>
+      <path class="edge" d="M710,374 L756,374" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="718" y="366">否</text>
+      <path class="edge" d="M710,589 L756,589" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="718" y="581">否</text>
+      <path class="edge" d="M710,714 L756,714" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="718" y="706">否</text>
+
+      <!-- bypass edges -->
+      <path class="edge dashed" d="M290,260 L250,260 L250,480 L286,480" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="196" y="366">否（非 C）</text>
+      <path class="edge dashed" d="M290,480 L270,480 L270,714 L286,714" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="216" y="610">否（A/B/D）</text>
+
+      <!-- resume loop -->
+      <path class="edge dashed" d="M760,160 L740,160 L740,86 L714,86" marker-end="url(#farrow)"></path>
+      <text class="edge-label" x="744" y="80">磁盘出现新文件</text>
+    </svg>
+  </section>
+
+  <!-- ============================================================ PANEL 4 -->
+  <section class="panel" id="contract">
+    <h2>④ 题面契约表</h2>
+    <p class="hint">字段名与校验逻辑来自 <code>bench/data/definition.py</code>；uuid 语义来自 <code>bench/data/workload.py</code> 与 <code>harness/launch.py:enforce_deliverable_schema()</code>。</p>
+
+    <h3 style="font-size:15px;margin:14px 0 6px;">definition.json</h3>
+    <table>
+      <thead><tr><th style="width:16%;">字段</th><th style="width:20%;">kernel</th><th style="width:20%;">judgment</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>id</code></td><td>必填</td><td>必填</td><td>一等标识；目录名可不同，<code>task_dir()</code> 按 id 反查且要求唯一命中</td></tr>
+        <tr><td><code>kind</code></td><td><code>kernel</code></td><td><code>judgment</code></td><td>决定数值评分还是判定评分</td></tr>
+        <tr><td><code>family</code></td><td>必填</td><td>必填</td><td>算子家族，如 gemm / moe / norm</td></tr>
+        <tr><td><code>tier</code></td><td>L1–L5</td><td>L1–L5</td><td>L1–L4 默认需要 GPU；L5 由顶层 <code>needs_gpu</code> 覆盖</td></tr>
+        <tr><td><code>precision</code></td><td>必填（dtype 数组）</td><td>—</td><td>dtype 必须在白名单内</td></tr>
+        <tr><td><code>axes</code></td><td>必填</td><td>—</td><td>每轴 <code>{type: const, value}</code> 或 <code>{type: var, domain}</code></td></tr>
+        <tr><td><code>inputs</code> / <code>outputs</code></td><td>必填</td><td>—</td><td>每张量 <code>{shape: [轴名], dtype}</code>；shape 只能引用已声明轴</td></tr>
+        <tr><td><code>tolerance</code></td><td>必填</td><td>—</td><td>只认 <code>{rtol, atol}</code>；评分时不许临时放宽</td></tr>
+        <tr><td><code>reference</code></td><td>必填</td><td>—</td><td>同目录脚本，暴露 <code>arun(...)</code></td></tr>
+        <tr><td><code>question</code></td><td>—</td><td>必填</td><td>判定题题目</td></tr>
+        <tr><td><code>expected_verdict</code></td><td>—</td><td>必填</td><td>available / unavailable / conditional / unknown</td></tr>
+        <tr><td><code>verdict_keywords</code></td><td>—</td><td>必填（非空数组）</td><td>判定关键词</td></tr>
+        <tr><td><code>forbidden_claims</code></td><td>—</td><td>必填（非空数组）</td><td>禁止出现的结论</td></tr>
+        <tr><td><code>evidence_required</code></td><td>—</td><td>必填（非空数组）</td><td>必须提供的证据类型</td></tr>
+        <tr><td><code>requires_loop</code></td><td>选填</td><td>选填</td><td>为真时 C 臂必须留下 <code>runs/loop/*.jsonl</code></td></tr>
+        <tr><td><code>needs_gpu</code></td><td>选填（顶层）</td><td>选填（顶层）</td><td>有值时覆盖 tier 推断；<code>harness/launch.py:needs_gpu()</code> 只读顶层</td></tr>
+        <tr><td><code>roofline_bandwidth</code></td><td>选填</td><td>选填</td><td>带宽地板的 constants id</td></tr>
+      </tbody>
+    </table>
+
+    <h3 style="font-size:15px;margin:18px 0 6px;">dcu 子对象（代码实际读取的字段）</h3>
+    <table>
+      <thead><tr><th style="width:22%;">字段</th><th style="width:26%;">读取方</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>peak_constant</code></td><td>baseline.py · score/perf.py · definition.py 校验</td><td>峰值分母的 constants id，禁止写字面量</td></tr>
+        <tr><td><code>baseline_impl</code></td><td>baseline.py</td><td>厂商实现的点分路径；缺了直接报错，不回落 torch</td></tr>
+        <tr><td><code>work</code> / <code>work_unit</code></td><td>baseline.py</td><td>工作量与单位（flop 配 TFLOPS，byte 配 GB/s）</td></tr>
+        <tr><td><code>min_l2_flush_mb</code></td><td>definition.py 校验</td><td>L2 flush 下限</td></tr>
+        <tr><td><code>extra_args</code> / <code>inplace_inputs</code></td><td>baseline.py · measure.py · verify.py</td><td>标量参数与会被原地改写的输入名</td></tr>
+        <tr><td><code>roofline_bandwidth</code></td><td>score/perf.py</td><td>带宽地板 id</td></tr>
+        <tr><td><code>requires_graph_capture</code></td><td>仅模板与旧文档出现</td><td>当前代码路径未读取</td></tr>
+      </tbody>
+    </table>
+
+    <h3 style="font-size:15px;margin:18px 0 6px;">workload.jsonl 与 uuid</h3>
+    <table>
+      <thead><tr><th style="width:20%;">项目</th><th>语义</th></tr></thead>
+      <tbody>
+        <tr><td><code>uuid</code></td><td>形状实例的稳定身份。输入由 <code>sha256(uuid)</code> 派生 seed（<code>workload.py:_seed_of</code>），同一 uuid 多次评测生成同一组数。</td></tr>
+        <tr><td><code>split</code></td><td><code>public</code> / <code>holdout</code>；<code>workload.split()</code> 要求两者至少各一条。holdout 不出现在题面里，用于防过拟合。</td></tr>
+        <tr><td>口径注入</td><td><code>measure_spec.render()</code> 把本题 <code>uuid → axes</code> 表逐字注入三臂 prompt，三臂测同一组形状。</td></tr>
+        <tr><td>交付校验</td><td><code>enforce_deliverable_schema()</code> 要求 <code>shapes[].uuid</code> 属于 workload uuid 集合，且档数不少于 workload 行数。</td></tr>
+        <tr><td>引擎映射</td><td>C 臂用 <code>loop.py run --bench-uuid-map 卡内名=题面uuid</code> 把卡内形状名映射到题面 uuid；写成卡内名会被判 schema 不合规。</td></tr>
+      </tbody>
+    </table>
+
+    <h3 style="font-size:15px;margin:18px 0 6px;">各臂装备</h3>
+    <table>
+      <thead><tr><th style="width:8%;">臂</th><th style="width:20%;">模块 / 用户</th><th style="width:36%;">注入的上下文</th><th>备注</th></tr></thead>
+      <tbody>
+        <tr><td>A</td><td><code>arms/a.py</code> · opb_a</td><td>只有 task.md</td><td>裸 CC 基线；USER 触发仓库外 cwd 隔离</td></tr>
+        <tr><td>B</td><td><code>arms/b.py</code> · 当前用户</td><td>libraries-registry.yaml 副本</td><td>“只知道有哪些库”的中间臂，无 USER</td></tr>
+        <tr><td>C</td><td><code>arms/c.py</code> · opb_c</td><td>toolkit_skills 副本 + settings.local.json + CLAUDE.md</td><td>plugin 根 skill/Plugins/ops；可触发 loop / engine 门</td></tr>
+        <tr><td>D</td><td><code>arms/skillhub.py</code> · opb_d</td><td>SkillHub 副本 + 生成的 plugin.json + CLAUDE.md</td><td>plugin 根 skillhub；three-way.yaml 用 A/C/D</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="readme" id="reading">
+    <h2>怎么读这张图</h2>
+    <ol>
+      <li><strong>先看 ① 的层：</strong>tasks 是唯一输入，launch.py 是唯一执行者，bench/ 不含实验逻辑，只提供“量得准”的原语。</li>
+      <li><strong>再看 ② 的箭头方向：</strong>操作者只跟 launch_arms.sh 和 collect.py 打交道；每个臂是一个独立 launch.py 进程，agent 以 arm 用户运行。</li>
+      <li><strong>③ 只看“谁能把 status 改成 invalid”：</strong>门 0 判有没有产物；门 1/2 只对 C 臂；门 3 对所有臂，但只在 bench_std.json 存在时生效。</li>
+      <li><strong>③ 的门序是代码顺序：</strong>loop → engine → schema。题面里列的四个状态是判据集合，不是执行先后；先命中的门决定最终 status。</li>
+      <li><strong>④ 用来核对题面：</strong>kernel 题必须有 reference/tolerance；judgment 题必须有 expected_verdict 与三类非空数组；uuid 是跨轮可复现的身份。</li>
+    </ol>
+  </section>
+
+  <p class="footer">生成依据：仓库 <code>main</code> 分支代码。仅描述代码中可核实的结构与字段；未在代码中读取的字段已明确标注。</p>
+
+</div>
+</body>
+</html>
