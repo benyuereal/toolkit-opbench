@@ -723,6 +723,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_engine_deliverable(arm, cwd, record)
     enforce_deliverable_schema(arm, cwd, record)
     enforce_accuracy(arm, cwd, record)
+    enforce_trace(arm, cwd, record)
 
     record["artifacts"] = _collect_artifacts(cwd)
     _write_attempt_meta(cwd, record, prompt)
@@ -1238,6 +1239,41 @@ def enforce_accuracy(arm: str, cwd: str, record: dict) -> dict:
         if str(record.get("status")) == "ok":
             record["status"] = "invalid:accuracy"
             record["note"] = "精度门跑不起来：%s" % e
+    return record
+
+
+def enforce_trace(arm: str, cwd: str, record: dict) -> dict:
+    """交付必须有可复盘的 trace；空 trace 判无效，不静默收下。
+
+    为什么加（2026-12-01 实测）：moe-layer-l1 C 臂跑了 2400 秒，
+    `_stdout.jsonl` **0 字节**。我们对外宣称自己是「审计层」，结果最主要的一臂
+    整场推理一个字节没留 —— 出事时无法复盘它到底做了什么、卡在哪一步。
+    空 trace 的样本不该被当成正常样本参与比较。
+
+    豁免要显式：不调模型的跑法（fake / agent-cmd true）必须在 record 里写
+    `allow_empty_trace=True`，或者设环境变量 `OPBENCH_ALLOW_EMPTY_TRACE=1`。
+    不许靠猜——猜错的代价是把真实跑法的空 trace 也放过去。
+    """
+    path = os.path.join(cwd, "_stdout.jsonl")
+    size = os.path.getsize(path) if os.path.isfile(path) else 0
+    lines = 0
+    if size:
+        try:
+            with open(path, "rb") as f:
+                lines = sum(1 for _ in f)
+        except OSError:
+            lines = 0
+    record["trace"] = {"bytes": size, "lines": lines}
+
+    if size > 0:
+        return record
+    if record.get("allow_empty_trace") or os.environ.get("OPBENCH_ALLOW_EMPTY_TRACE"):
+        record["trace"]["exempt"] = True
+        return record
+    if str(record.get("status")) == "ok":
+        record["status"] = "invalid:no_trace"
+        record["note"] = ("trace 为空（_stdout.jsonl 0 字节）：这一场推理无法复盘，"
+                          "不作为正常样本参与比较")
     return record
 
 

@@ -97,14 +97,14 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 ## 找哪张卡
 
 `Plugins/ops/op-atlas/INDEX.md` 是按场景/族列的一览。
-**没有语义相同的现成卡** → `python3 -I {plugin}/../scripts/op_bootstrap.py` 建一张。
+**没有语义相同的现成卡** → `python3 -I {plugin}/../../scripts/op_bootstrap.py` 建一张。
 **「没有现成卡」不是退回无记录测量的理由** —— 你可以测，但要 record。
 
 ## 队列空了怎么办
 
 `next` 说没有可跑候选时，**不要把测量绕过去**：
 先把候选写进 `<卡>/candidates.yaml`（带 direction + expect），
-再跑 `python3 -I {plugin}/../scripts/advance.py --card <卡> --forge` 出题/生成变体，
+再跑 `python3 -I {plugin}/../../scripts/advance.py --card <卡> --forge` 出题/生成变体，
 然后回到 `next`。**「队列空」不是手搓测量的理由。**
 
 ## 完成标准
