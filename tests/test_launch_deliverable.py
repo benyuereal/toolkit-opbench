@@ -60,6 +60,38 @@ def test_intermediate_json_is_not_final(cwd):
     assert _has_final_deliverable(cwd) is False  # 但没交付
 
 
+# ------------------------------------------- staged 树里的产物不算臂的交付
+def test_staged_skill_results_are_not_deliverable(cwd):
+    """卡自带的 `skill/results/bench_std.json` 不是这一轮的交付物。
+
+    2026-12-01 moe-layer-l1 C 臂实测：staged 卡里躺着一份两小时前、
+    属于另一道题的 bench_std.json，一层子目录 glob 把它当成 C 的交付物，
+    于是「没交」被记成 `timeout_with_deliverable`，再判 invalid ——
+    报告上看起来是「交了但不合格」，与事实相反。
+    """
+    _write(os.path.join(cwd, "skill", "results", "bench_std.json"))
+    assert _has_final_deliverable(cwd) is False
+    assert _has_deliverable(cwd) is False
+
+
+def test_staged_skill_intermediate_and_report_are_not_deliverable(cwd):
+    _write(os.path.join(cwd, "skill", "results", "floor_analysis.json"))
+    _write(os.path.join(cwd, "skill", "report.md"), "# 卡里的旧文档")
+    _write(os.path.join(cwd, "skillhub", "results", "bench_std.json"))
+    assert _has_deliverable(cwd) is False
+    assert _has_final_deliverable(cwd) is False
+
+
+def test_real_deliverable_wins_over_staged_one(cwd):
+    """真有交付物时照常认；staged 那份不能顶替，也不能污染读取顺序。"""
+    _write(os.path.join(cwd, "skill", "results", "bench_std.json"), '{"task": "old"}')
+    _write(os.path.join(cwd, "results", "bench_std.json"), '{"task": "new"}')
+    from harness.launch import _bench_std_files
+    files = _bench_std_files(cwd)
+    assert [os.path.relpath(p, cwd) for p in files] == [
+        os.path.join("results", "bench_std.json")]
+
+
 def test_sig_tracks_size_and_mtime(cwd):
     p = os.path.join(cwd, "results", "bench_std.json")
     _write(p, "{}")

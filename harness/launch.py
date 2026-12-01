@@ -1136,7 +1136,6 @@ def enforce_accuracy(arm: str, cwd: str, record: dict) -> dict:
     对 reference 的 cos = -0.008、max_abs = 119。没有这道门，三臂比的就是
     「谁算错得更快」。kernel 型题在这之前只有 schema 门，没有任何数值检查。
     """
-    import glob
     import importlib.util
     import json
     import os
@@ -1150,8 +1149,7 @@ def enforce_accuracy(arm: str, cwd: str, record: dict) -> dict:
     if not (os.path.isfile(ref_path) and os.path.isfile(defn_path)):
         record["accuracy"] = {"ok": None, "why": "任务没有 reference.py，跳过"}
         return record
-    paths = (glob.glob(os.path.join(cwd, "results", "bench_std.json"))
-             + glob.glob(os.path.join(cwd, "*", "results", "bench_std.json")))
+    paths = _bench_std_files(cwd)
     if not paths:
         record["accuracy"] = {"ok": None, "why": "没有 bench_std.json"}
         return record
@@ -1252,12 +1250,10 @@ def enforce_deliverable_schema(arm: str, cwd: str, record: dict) -> dict:
     这里把判据落成 meta 里的字段（`deliverable_schema`），并在不合规时把
     status 标成 `invalid:deliverable_schema` —— 宁可显式判无效，也不要静默收下。
     """
-    import glob
     import json
     import os
 
-    paths = (glob.glob(os.path.join(cwd, "results", "bench_std.json"))
-             + glob.glob(os.path.join(cwd, "*", "results", "bench_std.json")))
+    paths = _bench_std_files(cwd)
     if not paths:
         record["deliverable_schema"] = {"ok": None, "why": "没有 bench_std.json"}
         return record
@@ -1370,6 +1366,45 @@ def enforce_engine_deliverable(arm: str, cwd: str, record: dict) -> dict:
     return record
 
 
+# 由 harness 自己 staged/mounted 进 attempt 目录的树。里面的 `results/` 是
+# **卡自带的**历史产物，不是这一轮臂干出来的。
+#
+# 为什么必须排除（2026-12-01 实测，moe-layer-l1 C 臂）：staged 的 skill 卡里
+# 躺着一份 15:28 的 `skill/results/bench_std.json`（属于另一道题
+# op-moe-gating-curated，uuid pub-decode-128/pub-prefill-8192）。一层子目录的
+# glob 把它捡了出来，于是「C 一整天没写 results/bench_std.json」被标成
+# `timeout_with_deliverable`，再被 schema 门判 invalid。报告上看起来是
+# 「交了但不合格」，事实是「根本没交」——这种误判比漏判更难发现。
+_STAGED_TREES = ("skill", "skillhub", "library", ".claude")
+
+
+def _is_staged_result(cwd: str, path: str) -> bool:
+    """路径是否落在 harness staged 的树里（相对 cwd 的第一段）。"""
+    rel = os.path.relpath(path, cwd)
+    return rel.split(os.sep, 1)[0] in _STAGED_TREES
+
+
+def _results_json_files(cwd: str) -> list:
+    """cwd/results 与 cwd/<sub>/results 下的 *.json，排除 staged 树。"""
+    import glob
+
+    got = []
+    for pat in ("results/*.json", "*/results/*.json"):
+        got.extend(p for p in sorted(glob.glob(os.path.join(cwd, pat)))
+                   if not _is_staged_result(cwd, p))
+    return got
+
+
+def _bench_std_files(cwd: str) -> list:
+    """`bench_std.json`（根目录或一层子目录），排除 staged 树。
+
+    交付物门、精度门、提前收工判定必须看**同一份文件**，否则会出现
+    「用 A 文件收工、用 B 文件验」的错位。这里收敛成一个入口。
+    """
+    return [p for p in _results_json_files(cwd)
+            if os.path.basename(p) == "bench_std.json"]
+
+
 def _final_deliverable_files(cwd: str) -> list:
     """**最终**交付物：题面点名的 bench_std.json 或 report.md。
 
@@ -1380,13 +1415,14 @@ def _final_deliverable_files(cwd: str) -> list:
     恰好掐掉唯一带数字的文件。
 
     带一层子目录：实测 D 臂写到 scripts/results/bench_std.json。
+    排除 staged 树：见 `_STAGED_TREES` 的说明。
     """
     import glob
 
-    got = []
-    for pat in ("results/bench_std.json", "*/results/bench_std.json",
-                "report.md", "*/report.md"):
-        got.extend(sorted(glob.glob(os.path.join(cwd, pat))))
+    got = _bench_std_files(cwd)
+    for pat in ("report.md", "*/report.md"):
+        got.extend(p for p in sorted(glob.glob(os.path.join(cwd, pat)))
+                   if not _is_staged_result(cwd, p))
     return got
 
 
@@ -1464,14 +1500,11 @@ def _has_deliverable(cwd: str) -> bool:
     与 `report.md`（结论载体）。只要有一个就说明它确实干了活；
     两个都没有 = 只输出了一段话，不能算完成。
     """
-    import glob
-
-    if glob.glob(os.path.join(cwd, "results", "*.json")):
-        return True
     # 一层子目录兜底：实测 D 臂把产物写在 scripts/results/bench_std.json。
     # 只查 cwd/results/ 会把它判成"没交付"，而那是目录深度差异，不是质量差异——
     # 用路径惩罚一条臂，测出来的就不是 skill 的效应。
-    if glob.glob(os.path.join(cwd, "*", "results", "*.json")):
+    # 但 staged 树（skill/ 等）必须排除：那里的产物是卡自带的，不是臂的产出。
+    if _results_json_files(cwd):
         return True
     return os.path.isfile(os.path.join(cwd, "report.md"))
 
