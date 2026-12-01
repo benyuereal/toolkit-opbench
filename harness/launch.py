@@ -724,6 +724,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_deliverable_schema(arm, cwd, record)
     enforce_accuracy(arm, cwd, record)
     enforce_trace(arm, cwd, record)
+    enforce_deliverable_provenance(arm, cwd, record)
 
     record["artifacts"] = _collect_artifacts(cwd)
     _write_attempt_meta(cwd, record, prompt)
@@ -1239,6 +1240,42 @@ def enforce_accuracy(arm: str, cwd: str, record: dict) -> dict:
         if str(record.get("status")) == "ok":
             record["status"] = "invalid:accuracy"
             record["note"] = "精度门跑不起来：%s" % e
+    return record
+
+
+def enforce_deliverable_provenance(arm: str, cwd: str, record: dict) -> dict:
+    """记下交付物是**谁写的**：引擎生成的，还是臂自己拼的。
+
+    为什么只记录、不改判（2026-12-02 闭环四查实测）：
+    同一个三臂实验里，只有走引擎的 C 臂交付物带 `detail.generated_by`
+    （`loop.py::write_bench_std`），A/D 两份都是手写的 —— `generated_by=None`，
+    也没有可复跑的命令。两种数字在报表上长得一样，但可追溯性完全不同。
+
+    这一项**不参与判定**：它描述的是证据种类，不是对错。把它落进 meta，
+    报告就能区分「引擎出的数」和「臂自己报的数」，而不是混在一张表里。
+    """
+    rec = {"generated_by": None, "impl": None, "five_tuple_complete": False}
+    paths = _bench_std_files(cwd)
+    if paths:
+        try:
+            doc = json.loads(open(paths[0], encoding="utf-8").read())
+        except (OSError, ValueError):
+            doc = {}
+        if isinstance(doc, dict):
+            detail = doc.get("detail") or {}
+            rec["generated_by"] = detail.get("generated_by")
+            rec["impl"] = doc.get("impl")
+            cal = doc.get("caliber") or {}
+            code = doc.get("code") or {}
+            env = doc.get("env") or {}
+            win = doc.get("window") or {}
+            den = doc.get("denominator") or {}
+            rec["five_tuple_complete"] = bool(
+                cal.get("sha256") and code.get("impl_sha256")
+                and env.get("sclk_mhz") is not None
+                and win.get("contention") and den.get("variant"))
+    rec["engine_generated"] = bool(rec["generated_by"])
+    record["deliverable_provenance"] = rec
     return record
 
 
