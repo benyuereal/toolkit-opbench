@@ -721,6 +721,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
 
     enforce_loop_gate(arm, bool((defn.raw or {}).get("requires_loop")), cwd, record)
     enforce_engine_deliverable(arm, cwd, record)
+    enforce_deliverable_schema(arm, cwd, record)
 
     record["artifacts"] = _collect_artifacts(cwd)
     _write_attempt_meta(cwd, record, prompt)
@@ -1121,6 +1122,74 @@ def _engine_recheck(cwd: str, record: dict) -> dict:
         }
         print(f"[recheck] warning: {type(exc).__name__}: {exc}",
               file=sys.stderr, flush=True)
+    return record
+
+
+
+def enforce_deliverable_schema(arm: str, cwd: str, record: dict) -> dict:
+    """交付物必须**按题面的键名**写（`shapes[]` + 题面 uuid + 自己的 impl）。
+
+    为什么加（2026-12-01 三臂实测）：三个臂写出三种 schema ——
+    A `results{4096:{}}`、D `results[]`、C `shapes[]`（但 uuid 是卡内名）。
+    题面只认 `shapes[]`，而**它在 agent 结束时才验**，等于让 agent 盲写 30 分钟。
+    这里把判据落成 meta 里的字段（`deliverable_schema`），并在不合规时把
+    status 标成 `invalid:deliverable_schema` —— 宁可显式判无效，也不要静默收下。
+    """
+    import glob
+    import json
+    import os
+
+    paths = (glob.glob(os.path.join(cwd, "results", "bench_std.json"))
+             + glob.glob(os.path.join(cwd, "*", "results", "bench_std.json")))
+    if not paths:
+        record["deliverable_schema"] = {"ok": None, "why": "没有 bench_std.json"}
+        return record
+    doc = None
+    for p in paths:
+        try:
+            doc = json.loads(open(p, encoding="utf-8").read())
+            break
+        except (OSError, ValueError):
+            continue
+    if not isinstance(doc, dict):
+        record["deliverable_schema"] = {"ok": False, "why": "bench_std.json 读不了"}
+        return record
+
+    probs = []
+    shapes = doc.get("shapes")
+    if not isinstance(shapes, list) or not shapes:
+        probs.append("没有 shapes[]（题面按它读，其他键名一律无效）")
+        shapes = []
+    # 题面 uuid：从 workload.jsonl 读
+    expect = set()
+    task = record.get("task")
+    wl = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "tasks", str(task), "workload.jsonl")
+    try:
+        for line in open(wl, encoding="utf-8").read().splitlines():
+            line = line.strip()
+            if line:
+                expect.add(json.loads(line).get("uuid"))
+    except OSError:
+        pass
+    for s in shapes:
+        u = s.get("uuid")
+        if expect and u not in expect:
+            probs.append("uuid 不在题面 workload 里：%r（应为 %s）"
+                         % (u, sorted(x for x in expect if x)))
+        if not isinstance(s.get("median_ms"), (int, float)):
+            probs.append("%s 的 median_ms 不是数字" % u)
+    if len(shapes) < len(expect):
+        probs.append("shapes[] 只有 %d 档，题面要 %d 档" % (len(shapes), len(expect)))
+    impl = str(doc.get("impl") or "")
+    if not impl:
+        probs.append("缺 impl 字段")
+
+    record["deliverable_schema"] = {"ok": not probs, "why": "; ".join(probs)}
+    if probs and str(record.get("status")) == "ok":
+        record["status"] = "invalid:deliverable_schema"
+        record["note"] = ("交付物不合题面：%s（判据见 tasks/%s/task.md 的「交付物格式」）"
+                          % ("; ".join(probs), task))
     return record
 
 

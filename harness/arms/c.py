@@ -141,6 +141,15 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 ## 本机事实
 
 gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / nvidia-smi / K100）。
+## 交付物（判分只读这一个文件）
+`results/bench_std.json` 必须用题面的键名：
+- `shapes[]`，每档含 `uuid`（**取自题目 workload，例如 pub-4096 / pub-8192**）、
+  `axes`、`median_ms`、`min_ms`、`iters`、`warmup`；
+- `impl` 指向**你自己的**入口（文件:入口）。
+用引擎出数时：`loop.py run <候选> --bench-std results/bench_std.json \
+  --bench-uuid-map prefill-4k=pub-4096,prefill-8k=pub-8192 \
+  --impl-str "impl.py:gemm"`。
+写成卡内形状名（prefill-*）或指向引擎的 ab.py 都会被判无效。
 """
 
 
@@ -228,3 +237,4 @@ def skill_version() -> dict:
     except (OSError, subprocess.SubprocessError):
         pass
     return info
+

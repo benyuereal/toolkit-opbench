@@ -1,0 +1,66 @@
+{
+  "id": "gemm-fp8-l1",
+  "kind": "kernel",
+  "family": "gemm",
+  "tier": "L1",
+  "precision": [
+    "float8_e4m3fn"
+  ],
+  "axes": {
+    "M": {
+      "type": "var",
+      "domain": {
+        "values": [
+          4096,
+          8192
+        ]
+      }
+    },
+    "N": {
+      "type": "const",
+      "value": 4096
+    },
+    "K": {
+      "type": "const",
+      "value": 4096
+    }
+  },
+  "inputs": {
+    "A": {
+      "shape": [
+        "M",
+        "K"
+      ],
+      "dtype": "float8_e4m3fn"
+    },
+    "B": {
+      "shape": [
+        "K",
+        "N"
+      ],
+      "dtype": "float8_e4m3fn"
+    }
+  },
+  "outputs": {
+    "C": {
+      "shape": [
+        "M",
+        "N"
+      ],
+      "dtype": "bfloat16"
+    }
+  },
+  "tolerance": {
+    "rtol": 0.05,
+    "atol": 0.5
+  },
+  "reference": "reference.py",
+  "dcu": {
+    "peak_constant": "peak_nominal:fp8",
+    "baseline_impl": "torch._scaled_mm",
+    "work": "2*M*N*K",
+    "work_unit": "flop",
+    "min_l2_flush_mb": 16,
+    "needs_gpu": true
+  }
+}
