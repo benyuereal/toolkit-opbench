@@ -180,27 +180,47 @@ def stage_files(cwd: str) -> list[str]:
 
     staged = [LINK_NAME]
 
-    # 启用 plugin（Claude Code 只认 settings 里的 enabledPlugins）
+    # 启用 plugin：**只用 cwd 里的这份副本**。
+    #
+    # ## 为什么把 marketplace 指到 cwd 里（2026-12-02 修复「旧副本污染」）
+    #
+    # 之前这里只写 `enabledPlugins: ops@dcu-toolkit-marketplace`，marketplace 由
+    # opb_c 的**全局** `~/.claude/settings.json` 声明 —— 它指向 `/tmp/opbench-skill`
+    # 这份 12-01 的旧拷贝（24 skill、没有 op-moe-layer-l1、没有 gate_check）。
+    # 后果实测（`--debug=hooks` 原始日志）：
+    #     Hooks: SessionStart:startup [python3 /tmp/opbench-skill/Plugins/ops/hooks/
+    #     ops_session_start.py] (plugin ops@dcu-toolkit-marketplace) finished status 0
+    # 注入给 agent 的是旧引擎路径，且它指向**共享副本**：真按它跑 loop.py，
+    # 账本会写到共享副本里，而不是本 attempt 的 cwd → loop-evidence 门永远不过。
+    #
+    # 修法：把 marketplace 就地声明在臂的 `.claude/settings.local.json` 里，
+    # source.path 指向本臂 cwd 下的 `skill/` 副本。这样：
+    #   * CLAUDE_PLUGIN_ROOT = <cwd>/skill/Plugins/ops —— 每个 attempt 自己那份，
+    #     `skill_version()` 记录的 git HEAD 与它逐字节一致，可复现；
+    #   * 全局配置清空（`{}`）、旧副本归档，A 臂（另一 unix 用户）本来就不读它，
+    #     B/D 臂也不装插件 —— 三臂的隔离边界不变；
+    #   * hook 只来自插件自带的 `hooks/hooks.json`（PreToolUse 只有 ops_gate 一个；
+    #     之前另挂 gate_check.py 会造成两个 PreToolUse hook 同时 fire）。
+    #
+    # 2026-12-02 实测：settings 里同时给这两项后，`--debug=hooks` 显示
+    #   SessionStart:startup [python3 <cwd>/skill/Plugins/ops/hooks/ops_session_start.py]
+    # 且 PreToolUse 只有 ops_gate 一条。
     claude_dir = os.path.join(cwd, ".claude")
     os.makedirs(claude_dir, exist_ok=True)
     settings = os.path.join(claude_dir, "settings.local.json")
-    # ---- PreToolUse hook：把「流程不可跳过」变成机制事实 ----
-    # 提示词是请求，不是保证（2026-12-02 实测：C 臂 0 次 Skill、从没做 roofline
-    # 就直接手写 bench）。hook 在工具调用前触发，不依赖 agent 决定。
-    # 守两条：① 测量只能走 loop.py（拦直接跑 bench/ab.py）
-    #        ② 优化类实验前必须已有 roofline.json（baseline 豁免）
-    _gate = os.path.join(cwd, LINK_NAME, "Plugins", "ops", "hooks", "gate_check.py")
-    _hooks = {
-        "PreToolUse": [{
-            "matcher": "Bash",
-            "hooks": [{"type": "command", "command": "%s %s" % (
-                sys.executable if False else "python3", _gate)}],
-        }],
-    }
     with open(settings, "w", encoding="utf-8") as f:
         f.write(json.dumps({
             "enabledPlugins": {"ops@dcu-toolkit-marketplace": True},
-            "hooks": _hooks,
+            "extraKnownMarketplaces": {
+                "dcu-toolkit-marketplace": {
+                    "source": {"source": "directory",
+                               # 绝对路径：Claude Code 按 settings 文件位置解析相对
+                               # 路径，而 cwd 可能被 chdir/拷贝对齐过 —— 用绝对路径
+                               # 保证 marketplace 一定指向**本 attempt 的副本**。
+                               "path": os.path.abspath(
+                                   os.path.join(cwd, LINK_NAME))},
+                },
+            },
         }, ensure_ascii=False, indent=2) + "\n")
     staged.append(os.path.relpath(settings, cwd))
 
