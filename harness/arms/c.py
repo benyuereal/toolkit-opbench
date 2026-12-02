@@ -41,133 +41,97 @@ PLUGIN_SUBDIR = os.path.join(LINK_NAME, "Plugins", "ops")
 #   列出 16 个 skill 名 + 不指定用途  → agent 自己选了 op-roofline，回答引用了 skill 内容 ✅
 CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 
-## 第一优先级：显式时间盒内产出 `results/bench_std.json`
+## 第 0 步（必做，约 30 秒）：加载 skill
 
-你只有一次机会。顺序是**硬性**的：
+**在写任何代码、跑任何实验、读任何引擎源码之前**，先调用：
 
-1. （前 60% 预算）写出实现 + 跑出数字，落 `results/bench_std.json`，
-   并用 `<卡>/runs/loop/*.jsonl` 的账本证明确实跑了 `loop.py`
-2. （之后）补 `report.md`
-3. **交付之后才考虑优化** —— 没有 `bench_std.json`，本轮 0 分
+    Skill(skill="ops:op-optimize")
 
-**允许**（也只允许这些）：看 `op-atlas/INDEX.md` 确认该用哪张卡，以及读**你那张卡**自己的文件。
-**禁止**：交付之前读别的卡的基线、比对历史记录、或去量硬件天花板（GEMM 峰值、launch 开销）。这些放到交付之后 —— 先有数字，再谈天花板。
+它给出六步闭环的操作手册（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）。
+本题的卡另有自己的 skill：`Skill(skill="ops:op-moe-layer-l1")`（含实测起点与已知失效条件）。
 
-用 `Skill` 工具加载 skill，参数格式 `ops:<名字>`。
+**为什么必须**：不加载它，你会靠 `cat` 读引擎源码去猜流程 —— 实测这样要花 10 分钟，
+而且会漏掉引擎的六道门和五元组口径。加载只要 30 秒。
 
-## 引擎是**审计层**，不是调度器
+## 引擎是唯一的测量入口（不是"参考"）
 
-怎么迭代你自己决定 —— 建基准、读源码、换实现都行，引擎不规定步骤。
-但引擎管五件事，**任何一条不达标，你的结论就不算数**：
+**所有测量必须走 `loop.py run`。** 直接跑 `bench/ab.py` / `acc_probe.py` 会被
+PreToolUse Hook 拦下（exit 2）—— 那不是告警，是硬阻断。
 
-| 性质 | 引擎怎么保证 | 你要做什么 |
-|---|---|---|
-| 过程一致性 | `measure_mode` 强制（`back_to_back` 永远不可 claim） | 用 `event_isolated` |
-| 可复现 | 记录里必须有一条完整复跑命令 | 给出 `--command` |
-| 质量门禁 | `claim` 五项审计，缺一项 FAIL | 让结论过 `claim` |
-| 失败可归因 | `refuted` 要求写机制（kind + why），不只写"没变快" | 失败也记账 |
-| 降低经验依赖 | atlas / hw_kb / surfaces 是公共判据，不是个人手感 | 引用卡与机制 |
+    python3 -I skill/Plugins/ops/engine/loop.py -C <卡> run <tag> \
+        --deliver results/bench_std.json --report report.md
 
-## 两种记账方式
+**不要手写 `bench_std.json`。** 手写的会被判 `invalid:no_engine_evidence` —— 本轮 0 分。
 
-**A. 让引擎跑**（推荐，自动满足五项）：
+引擎管六道门，任何一条不过就不能跑：
 
-    python3 -I {plugin}/engine/loop.py -C <卡> run <tag> \
+| 门 | 要求 |
+|---|---|
+| ① candidates 登记 | 候选必须写进 `candidates.yaml`（带 direction + expect）|
+| ② bottleneck 归因 | 必须能说清卡在算力/带宽/延迟 |
+| ③ done_when 裁决 | 完成判定由**外部命令**决定，不由你口述 |
+| ④ 方向预算 | 同一方向证伪 2 次就封 |
+| ⑤ refuted 拒跑 | 已判死的候选不许重跑（除非 `--force` 并写清为什么）|
+| ⑥ allowed_actions | 动作类型受天花板约束 |
+
+## 产物链：每一步的输出是下一步的输入
+
+    roofline.json  →  candidates.yaml  →  impl.py  →  runs/loop/*.jsonl
+                                                          ↓
+                                          claim PASS → base.json
+                                                          ↓
+                              bench_std.json + report.md  →  knowledge/
+
+**前一步产物缺失时，不得进入下一步。**
+`loop.py status` 会告诉你当前卡在哪一步、下一步该跑什么命令 —— 直接抄它给的命令。
+
+## 三种记账方式（按场景选）
+
+**A. 让引擎跑**（推荐，自动满足五元组）：
+
+    python3 -I skill/Plugins/ops/engine/loop.py -C <卡> run <tag> \
         --bench-std results/bench_std.json --report report.md
 
-**B. 你自己测，然后记账**（引擎不拦你用什么方法）：
+**B. 自己测完让引擎记账**（引擎不拦你用什么方法，但必须 record）：
 
-    python3 -I {plugin}/engine/loop.py -C <卡> record --tag <名> \
+    python3 -I skill/Plugins/ops/engine/loop.py -C <卡> record --tag <名> \
         --impl "<文件>:<入口>" --ms <中位毫秒> --base-ms <基线毫秒> \
         --mode event_isolated --command "<完整复跑命令>" \
         [--max-ulp <最差 ULP>] [--cosine <值>]
 
+**C. 多轮自动编排**（队列空了会自动 forge 候选）：
+
+    python3 -I scripts/advance.py --card <卡> --max-rounds 3
+
 ## 交付前必须过审计
 
-    python3 -I {plugin}/engine/loop.py -C <卡> claim --tag <名>
+    python3 -I skill/Plugins/ops/engine/loop.py -C <卡> claim --tag <名>
 
-五项全 ✓ 才 PASS。**`report.md` 里每个耗时数字都必须有一个 PASS 的记录支撑** ——
+五项全 ✓ 才 PASS。`report.md` 里每个耗时数字都必须有 PASS 记录支撑 ——
 没过审计的数字不要写进报告，写了也不算。
-
-## 卡住了就问引擎（它只是**参考**，不是命令）
-
-    python3 -I {plugin}/engine/loop.py -C <卡> next
-
-它会给：下一步建议、为什么、可复制的命令、以及**已自检结论**
-（变体在不在、适配器在不在、六道门过不过）。采纳与否你判断。
 
 ## 找哪张卡
 
-`Plugins/ops/op-atlas/INDEX.md` 是按场景/族列的一览。
-**没有语义相同的现成卡** → `python3 -I {plugin}/../../scripts/op_bootstrap.py` 建一张。
-**「没有现成卡」不是退回无记录测量的理由** —— 你可以测，但要 record。
+`skill/Plugins/ops/op-atlas/INDEX.md` 是按场景/族列的一览（**Bash 读它没问题**）。
 
-## 队列空了怎么办
+**没有语义相同的现成卡** → `python3 -I skill/Plugins/scripts/op_bootstrap.py` 建一张。
+**「没有现成卡」不是退回无记录测量的理由** —— 你可以测，但必须 record。
 
-`next` 说没有可跑候选时，**不要把测量绕过去**：
-先把候选写进 `<卡>/candidates.yaml`（带 direction + expect），
-再跑 `python3 -I {plugin}/../../scripts/advance.py --card <卡> --forge` 出题/生成变体，
-然后回到 `next`。**「队列空」不是手搓测量的理由。**
+## 时间盒
 
-## 完成标准
+- 前 60% 预算：让 `bench_std.json` 就位（engine 生成）+ 有 `runs/loop` 账本
+- 之后：补 `report.md`
+- 剩余时间：才做细探针（GEMM 峰值、launch 开销等）
 
-0. **交付的数字必须由引擎生成**（这是硬门槛，2026-11-29 起）：
-   最终 `results/bench_std.json` 请用一条命令产出，**不要手写**：
-
-   ```bash
-   python3 -I <skill根>/Plugins/ops/engine/loop.py -C <卡目录> run <tag> \
-       --deliver results/bench_std.json --report report.md
-   ```
-
-   **`--report report.md` 别省**：`report.md` 和 `bench_std.json` 并列都是硬交付物，
-   缺报告按未完成。实测 2026-12-02：C 臂把 `next` 打印的这条命令复制时删掉了
-   `--report`，然后说了三次"先写报告"、一次没写，最后被预算切断。
-
-   它会把数字连 `detail.generated_by` 一起写到交付位置，并校验形状名
-   （`uuid` 不能是 `default`）。手写的 `bench_std.json` 会被判
-   `invalid:no_engine_evidence` —— 实测同一实现手量与引擎可差 30%+。
-
-1. `<卡>/runs/loop/*.jsonl` 有记录（`record` 写的也算）；
-   **没有这条流水 ⇒ 本轮判 `invalid:no_loop_evidence`（0 分）** —— 手搓的测量不算。
-2. `results/bench_std.json` 存在（`run --bench-std` 会自动写）；
-3. `report.md` 的每个数字都有 PASS 审计支撑。
-
-**`report.md` 与 `bench_std.json` 并列，都是硬交付物**（缺 report 按未完成）。必须回答题面五问，
-尤其第 3、4 问——本题的关键判断是「**值不值得优化**」：
-
-1. 落到哪个实现（库.函数 + 完整签名）
-2. 实测耗时（≥2 个形状）
-3. **地板拆解**：耗时里多少是 launch/派发固定代价（跑一次空 kernel 量出来）
-4. **结论**：还有没有空间、受什么支配（给出 `launch_us / t_actual`）
-5. 复跑命令
-
-**时间盒**：`bench_std.json` 必须在**预算的前 60%** 内产出（2400s 预算 ⇒ 约 24 分钟），`report.md` 紧随其后，剩下的时间才做细探针。
-
-**探针不是进度。** 2026-11-29 与 12-02 两次实测：C 臂把时间全花在探活/测峰值上，`bench_std.json` 没交或交了个错的 —— 直接 0 分。
-想知道天花板（GEMM 峰值、launch 开销）可以，但**必须在交付之后**。
+**探针不是进度。** 实测有 agent 把时间全花在探活/测峰值上，`bench_std.json` 没交 —— 直接 0 分。
 
 ## 本机事实
 
 gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / nvidia-smi / K100）。
-## 交付物（判分只读这一个文件）
-
-`results/bench_std.json` 的 `uuid` **必须逐字抄题目 `workload.jsonl` 里的**：
-
-- `shapes[]`，每档含 `uuid`、`axes`、`median_ms`、`min_ms`、`iters`、`warmup`
-- `impl` 指向**你自己的**入口（文件:入口）
-
-**不要照抄任何示例里的 uuid** —— 本模板以前写过 `pub-8192` / `prefill-*` 这类
-别的题的名字，那是错的，照着写会被判 `invalid:deliverable_schema`。
-交之前自己核一遍：
-
-    python3 - <<'EOF'
-    import json, glob, os
-    wl = [json.loads(l) for l in open(glob.glob('**/workload.jsonl', recursive=True)[0]) if l.strip()]
-    want = [w.get('uuid') or w.get('id') for w in wl]
-    got  = [s['uuid'] for s in json.load(open('results/bench_std.json'))['shapes']]
-    print('题面要求', want); print('你的文件', got); print('一致' if set(want) == set(got) else '★★ 不一致，改 ★★')
-    EOF
 """
+
+
+
 
 
 
