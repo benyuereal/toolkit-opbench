@@ -74,6 +74,53 @@ PreToolUse Hook 拦下（exit 2）—— 那不是告警，是硬阻断。
 | ⑤ refuted 拒跑 | 已判死的候选不许重跑（除非 `--force` 并写清为什么）|
 | ⑥ allowed_actions | 动作类型受天花板约束 |
 
+## 分析瓶颈：先采 PMC，不要只扫参数
+
+**遇到 kernel 优化瓶颈时必须采 PMC。** 只做计时和扫参（改 tile/stage/warp）
+只能看到"哪个配置快"，看不到"为什么慢"——实测扫 6 组 tile 全平，
+但那不说明硬件到顶了，只说明参数不是瓶颈。
+
+### 本机只有 hipprof（XProf / XCompute 不存在）
+
+```
+✓ /opt/dtk/bin/hipprof
+✓ /opt/dtk/bin/dccobjdump
+✓ /opt/dtk/bin/hipcc
+✗ xprof / xcompute / xcu / rocprof   ← 这些在这台机器上没有，别找
+```
+
+### 采集命令
+
+```bash
+mkdir -p runs/pmc
+/opt/dtk/bin/hipprof --pmc --pmc-type 3 -o runs/pmc/ python3 <你的复现脚本>.py
+```
+
+产物：`runs/pmc/pmc_results_<PID>.csv`（约 200 列，采集本身有几十秒开销，要记进证据）
+也可以加 `--kernel-name <名字>` 只采目标 kernel。
+
+### 从 CSV 里看什么（这几列直接对应优化方向）
+
+| 列 | 回答什么 |
+|---|---|
+| `lds` | 每 kernel 实际 LDS 用量。**LDS 大 → 驻留少 → 延迟掩盖不足** |
+| `SQ_LDS_BANK_CONFLICT` | LDS bank 冲突 |
+| `SQ_WAIT_INST_LDS` | LDS 等待周期 |
+| `arch_vgpr` / `sgpr` | 寄存器压力（也会限驻留） |
+| `wave_size` | 目标 wave 宽度 |
+| `SQ_INSTS_VALU` / `SQ_INSTS_VMEM_RD` / `SQ_INSTS_VMEM_WR` | 指令构成 |
+| `GRBM_GUI_ACTIVE` / `GRBM_COUNT` | GPU 活跃占比 |
+| `grd` / `wgr` | launch 几何 |
+
+### 三条纪律
+
+1. **不许推测指标** —— 报告里的每个 PMC 数字都要能指到某次采集的 CSV
+2. **采集开销要记** —— hipprof 采集本身几十秒，不能用采集中的耗时当性能结论
+3. **证据落盘**：`runs/pmc/<时间戳>.json`，含 `tool: "hipprof"` + `source_csv` + 解析出的指标
+
+> 为什么单独写这一节：2026-12-02 真跑 MoE 优化任务，agent 做了 per-kernel 探针、
+> 扫了 combine / gate 配置，**但一次 PMC 都没采** —— 于是它只能猜"为什么慢"。
+
 ## 产物链：每一步的输出是下一步的输入
 
     roofline.json  →  candidates.yaml  →  impl.py  →  runs/loop/*.jsonl
