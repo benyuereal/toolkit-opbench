@@ -376,6 +376,46 @@ def set_env_file(path: str) -> None:
     os.environ["OPBENCH_ENV"] = path
 
 
+def _materialize_env_for_user(src: str, user: str) -> str:
+    """把 ENV_FILE 复制成本臂用户可读的 600 文件，返回路径（失败则原样返回 src）。
+
+    ## 为什么必须复制（2026-12-02 实测：C 臂连续两次 2400s / 0 输出）
+
+    主 ENV_FILE `/workspace/tsoc.env` 是 600 root（保护 token）。
+    但 `su - <臂用户>` 之后是普通用户，`. {ENV_FILE}` **静默权限拒绝** ——
+    `.` 失败不会中断 `&&` 链，于是 claude 拿到空环境，回一句
+    "Not logged in · Please run /login"，然后**空转到 wall time 被 SIGKILL**。
+
+    外部表现：`status=timeout` / `_stdout.jsonl` 0 字节 / `num_turns=None` /
+    `deliverable_schema.why="没有 bench_std.json"`。
+    看上去像「任务太难」，实际是**根本没连上 API**。
+
+    修法：root 读一份（root 读得到），按臂写成 600 属主=臂用户。
+    主文件保持 600 root，臂各拿各的副本，权限边界不变。
+    """
+    import tempfile
+    try:
+        import pwd
+
+        pw = pwd.getpwnam(user)
+    except (KeyError, ImportError):
+        return src
+    try:
+        with open(src, encoding="utf-8") as f:
+            body = f.read()
+    except OSError:
+        return src
+    try:
+        fd, path = tempfile.mkstemp(prefix="opb-env-%s-" % user, dir="/tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.chown(path, pw.pw_uid, pw.pw_gid)
+        os.chmod(path, 0o600)
+    except OSError:
+        return src
+    return path
+
+
 def _load_env() -> dict:
     """读 ENV_FILE（KEY=VALUE），返回 dict。走 subprocess 的 env= 传进去，
     不走 shell source，所以不受 export 影响。
@@ -725,6 +765,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_accuracy(arm, cwd, record)
     enforce_trace(arm, cwd, record)
     enforce_deliverable_provenance(arm, cwd, record)
+    enforce_cross_arm_contamination(arm, cwd, record)
 
     record["artifacts"] = _collect_artifacts(cwd)
     _write_attempt_meta(cwd, record, prompt)
@@ -898,6 +939,7 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
         # 一臂一卡的绑定就失效了（实测 op-fused-add-rmsnorm 写死 gpu: 7）。
         env["OPS_GPU"] = _dev
 
+    _tmp_envs = []      # 本臂 env 副本路径，跑完删（含 token，不留在盘上）
     prefix = _su_prefix(arm)
     if prefix:
         # su - <user> -c "<cmd>"：登录 shell 会丢掉 LAUNCHER 的环境，
@@ -926,8 +968,17 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
             f"if [ -r {_shq(_dtk_env)} ]; then . {_shq(_dtk_env)} >/dev/null 2>&1; fi; "
             if _dtk_env else ""
         )
+        # 主 ENV_FILE 是 600 root，臂用户读不到 -> 复制一份给本臂（见函数注释）
+        _arm_user = getattr(_arm_module(arm), "USER", "") or ""
+        _arm_env = _materialize_env_for_user(ENV_FILE, _arm_user)
+        if _arm_env != ENV_FILE:
+            _tmp_envs.append(_arm_env)
         inner = (
-            f"{_dtk}cd {_shq(cwd)} && set -a && . {_shq(ENV_FILE)} && set +a && "
+            f"{_dtk}cd {_shq(cwd)} && set -a && . {_shq(_arm_env)} && set +a && "
+            # 硬校验：source 没进来时必须立刻失败并说清原因，
+            # 不能像 2026-12-02 那样空转到 wall time（40 分钟换一个 "Not logged in"）。
+            ': "${ANTHROPIC_BASE_URL:?env 没 source 进来: ANTHROPIC_BASE_URL 为空}" && '
+            ': "${ANTHROPIC_AUTH_TOKEN:?env 没 source 进来: ANTHROPIC_AUTH_TOKEN 为空}" && '
             f"{_quiet}{_pin}"
             f"ANTHROPIC_BASE_URL=${{ANTHROPIC_BASE_URL%/}} && "
             f"{_quote_for_shell(cmd)}"
@@ -974,6 +1025,11 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
             _kill_tree(proc.pid)
             proc.wait()
             _kill_leftover_in_cwd(cwd)
+    for _p in _tmp_envs:
+        try:
+            os.unlink(_p)
+        except OSError:
+            pass
     wall = round(time.monotonic() - started, 1)
 
     record["stdout_bytes"] = os.path.getsize(stdout_path)
@@ -1250,6 +1306,76 @@ def enforce_accuracy(arm: str, cwd: str, record: dict) -> dict:
         if str(record.get("status")) == "ok":
             record["status"] = "invalid:accuracy"
             record["note"] = "精度门跑不起来：%s" % e
+    return record
+
+
+def _sha256_file(p):
+    import hashlib
+    try:
+        with open(p, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def _impl_py_files(cwd):
+    """臂自己写的 `.py`（排除脚手架：skill/、skillhub/、scripts/、results/）。"""
+    import glob
+    out = []
+    for p in glob.glob(os.path.join(cwd, "**", "*.py"), recursive=True):
+        rel = os.path.relpath(p, cwd)
+        head = rel.split(os.sep, 1)[0]
+        if head in ("skill", "skillhub", "__pycache__", "results", "scripts"):
+            continue
+        if os.path.basename(p) == "reference.py":
+            continue          # 题面自带的参考，各臂本来就一样
+        out.append(p)
+    return out
+
+
+def enforce_cross_arm_contamination(arm: str, cwd: str, record: dict) -> dict:
+    """记录「这一臂的实现文件与另一臂逐字节相同」——只记录，不改判。
+
+    为什么需要（2026-12-02 实测）：C 臂 `work/kernels.py` 与 A 臂 `kernels.py`
+    的 sha256 **完全相同**（e4d65bf2…），逐字节一致。这种情况下一臂的数字
+    不能归因给它自己，三臂对照也失去意义。之前没有任何一处会看见它。
+
+    只比 `.py`，排除题面自带的 `reference.py`；比对范围是同题的其它 attempt 目录。
+    """
+    import glob
+    from pathlib import Path as _P
+    parts = _P(cwd).parts
+    if "attempt-1" not in parts and not any("attempt-" in x for x in parts):
+        record["cross_arm_identical"] = []
+        return record
+    # <root>/arm-<X>/<task>/attempt-N
+    try:
+        i = next(k for k, x in enumerate(parts) if x.startswith("arm-"))
+        root = _P(*parts[:i])
+        task = parts[i + 1]
+    except (StopIteration, IndexError):
+        record["cross_arm_identical"] = []
+        return record
+
+    mine = {}
+    for p in _impl_py_files(cwd):
+        sha = _sha256_file(p)
+        if sha:
+            mine[sha] = os.path.relpath(p, cwd)
+
+    hits = []
+    if mine:
+        for other in sorted(root.glob("arm-*/%s/attempt-*" % task)):
+            if os.path.abspath(str(other)) == os.path.abspath(cwd):
+                continue
+            other_arm = str(other).split(os.sep)[-3].replace("arm-", "", 1)
+            for p in _impl_py_files(str(other)):
+                sha = _sha256_file(p)
+                if sha in mine:
+                    hits.append({"file": mine[sha], "sha256": sha,
+                                 "other_arm": other_arm,
+                                 "other_file": os.path.relpath(p, str(other))})
+    record["cross_arm_identical"] = hits
     return record
 
 
