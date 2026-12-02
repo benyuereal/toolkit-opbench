@@ -30,9 +30,11 @@ token 上限开关，只有美元预算）。两者任一触顶都记 `timeout`/
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -158,6 +160,40 @@ def _next_attempt(base: str) -> tuple[int, str]:
 
 ARCHIVE_DIR = os.environ.get("OPB_ARCHIVE_DIR", "/tmp/opbench-archive")
 
+# 臂用户的 unix 用户名（B 臂历史上没有独立用户，缺了就跳过）。
+# 放在模块级：两个新门与 guard_homes_clean 共用同一份名单。
+ARM_USERS = ("opb_a", "opb_b", "opb_c", "opb_d")
+
+# 两个新门扫描的根。放在模块级，是为了让变异验证能像 patch RUNS_DIR /
+# ISOLATED_ROOT 那样把它们指到临时目录，真实 /tmp 与 /home 不参与测试。
+HOMES_ROOT = "/home"
+TMP_ROOT = "/tmp"
+
+# /tmp 顶层白名单（通配）。只放**运行环境**，不放题目产物：
+#   opbench-run / opbench-archive / opbench* —— 跑批自己的树与归档区
+#   opb-env-*                                —— harness 注入的环境副本
+#   claude-* / cc-socks-* / comgr-* / torchinductor_* / tvm-ffi-* / pip-* / pytest-*
+#                                            —— Claude Code、HIP 编译器、torch/pip
+#                                               的临时目录
+# 实测 2026-12-02：opb_* 属主的 /tmp 顶层有 12,462 项，其中 12,133 项是上述
+# 运行环境（tmp*.s / tmp*.hsaco / torchinductor_* …）。把它们判成污染，门会在
+# 每次起跑前都拦着，批次一个单元也跑不了。
+TMP_ALLOW_PATTERNS = (
+    "opbench-run", "opbench-archive", "opbench*", "opb-env-*",
+    "claude-*", "cc-socks-*", "comgr-*", "torchinductor_*", "tvm-ffi-*",
+    "pip-*", "pytest-*",
+)
+
+# 判 /tmp 顶层的臂用户条目是不是「题目产物」：**目录**，或源码/结果类扩展名。
+# 不靠罗列编译器临时文件（tmp*.s、*.hsaco、*.o、*.so…）：它们属于运行环境、
+# 而且会一直长；用正向规则让它们自然落选（实测 12,133 项被这条规则排除）。
+# .hip / .cu / .c / .cc / .cpp 是这次实测补的：/tmp/lean_base.hip、/tmp/t_fp8.hip
+# 就是上一轮能直接编译的 kernel 源码，等于把实现留在 /tmp。
+TMP_ARTIFACT_EXTS = (
+    ".py", ".json", ".jsonl", ".md", ".txt", ".sh", ".yaml", ".yml",
+    ".hip", ".cu", ".c", ".cc", ".cpp",
+)
+
 
 def guard_run_tree_clean(task_id: str, root: str = None) -> None:
     """跑批目录里除了 `attempt-N` 不许有别的东西，否则拒绝开跑。
@@ -243,6 +279,284 @@ def guard_homes_clean(arm_users=None, homes_root: str = "/home") -> None:
     raise RuntimeError("\n".join(lines))
 
 
+def _arm_uid(user: str):
+    try:
+        import pwd
+
+        return pwd.getpwnam(user).pw_uid
+    except (ImportError, KeyError):
+        return None
+
+
+def _arm_uids(arm_users) -> dict:
+    """{uid: 用户名}，只含本机上真实存在的臂用户。"""
+    out = {}
+    for u in arm_users:
+        uid = _arm_uid(u)
+        if uid is not None:
+            out[uid] = u
+    return out
+
+
+def _archive_stamp(suffix: str, archive_dir: str = None) -> str:
+    """归档目录：<ARCHIVE_DIR>/<时间戳><suffix>。同秒多次调用会复用同一目录。"""
+    base = archive_dir or ARCHIVE_DIR
+    return os.path.join(base, time.strftime("%Y%m%d_%H%M%S") + suffix)
+
+
+def _move_to_archive(src: str, dst_dir: str) -> bool:
+    """把 src mv 进 dst_dir（跨设备时 copy+删）。失败返回 False，且**原文件不动**。
+
+    只搬不删：这些文件是证据，也是"上一轮做了什么"的唯一记录。搬不动时
+    必须让调用方知道，否则门会静默失效。
+    """
+    try:
+        os.makedirs(dst_dir, mode=0o700, exist_ok=True)
+        shutil.move(src, os.path.join(dst_dir, os.path.basename(src)))
+        return True
+    except OSError:
+        return False
+
+
+def _live_claude_uids() -> set:
+    """当前有 claude 进程在跑的 uid 集合。
+
+    并行跑批时（harness.multi 不同题不同卡），别的单元可能正在写自己的
+    transcript；把正在写的文件搬走会丢证据，因此按用户跳过轮转。
+    串行跑批（run_batch.sh / run_std.sh）时没有 live claude，不受影响。
+    """
+    out = set()
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return out
+    for pid in pids:
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                cmd = f.read()
+        except OSError:
+            continue
+        if b"claude" not in cmd:
+            continue
+        try:
+            with open("/proc/%s/status" % pid, encoding="utf-8",
+                      errors="replace") as f:
+                for line in f:
+                    if line.startswith("Uid:"):
+                        out.add(int(line.split()[1]))
+                        break
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def _transcript_files(arm_users=None, homes_root: str = None) -> list:
+    """各臂 `~/.claude/projects/<slug>/*.jsonl`，返回 [(user, path)]。"""
+    arm_users = arm_users or ARM_USERS
+    homes_root = homes_root or HOMES_ROOT
+    out = []
+    for u in arm_users:
+        proj = os.path.join(homes_root, u, ".claude", "projects")
+        if not os.path.isdir(proj):
+            continue
+        try:
+            slugs = sorted(os.listdir(proj))
+        except OSError:
+            continue
+        for slug in slugs:
+            d = os.path.join(proj, slug)
+            if not os.path.isdir(d):
+                continue
+            try:
+                names = sorted(os.listdir(d))
+            except OSError:
+                continue
+            for n in names:
+                p = os.path.join(d, n)
+                if n.endswith(".jsonl") and os.path.isfile(p) and not os.path.islink(p):
+                    out.append((u, p))
+    return out
+
+
+def guard_transcripts_clean(arm_users=None, homes_root: str = None,
+                            archive_dir: str = None) -> int:
+    """起跑前把历轮 Claude transcript 轮转到归档区（mv，不删），返回搬走份数。
+
+    ## 为什么（2026-12-02 实测，D 臂）
+
+    Claude Code 的会话目录名由 cwd 推导，而每轮 cwd 都是固定的
+    `.../attempt-1`，所以历轮 transcript 全堆在同一目录：
+    `/home/opb_d/.claude/projects/-tmp-opbench-run-arm-D-<task>-attempt-1/*.jsonl`。
+    里面是上一轮**完整的实现代码、命令输出、reference.py / lightop_moe.py
+    的内容，甚至 workload 的 uuid**。D 臂 100 次工具调用里有 26 次在 grep
+    这些文件——等于把上一轮的实现直接捞回来，跨轮泄漏。
+
+    `guard_homes_clean` 特意放行 `.claude/`（会话记录是证据），这个漏勺就
+    一直留在那里。它和最上面的"跑批目录"漏勺是同一类问题：**工具自己留下的
+    上一轮自己**。
+
+    ## 为什么是轮转（自动搬）而不是报错
+
+    transcript 是工具每轮必然产生的，不是 agent 留下的污染；每次起跑前拦
+    一次等于逼人手工清日志目录。所以这里做的是「日志轮转」：搬到
+    `<ARCHIVE_DIR>/<时间戳>-transcripts/<user>/<slug>/`，打印一行
+    `rotated N transcripts (arm-D: 26)`。本轮自己的 transcript 是 claude
+    跑起来之后才写的，所以起跑前搬空是安全的。
+
+    只搬 `*.jsonl`，**目录本身保留**（Claude 会复用/重建 projects/<slug>/，
+    删掉目录反而制造新问题）。
+
+    并行跑批时跳过「有 live claude 的臂用户」：那说明它的 transcript 正在被
+    写，搬走会丢证据。串行跑批不受影响。
+    """
+    arm_users = arm_users or ARM_USERS
+    homes_root = homes_root or HOMES_ROOT
+    live = _live_claude_uids()
+    skip = set()
+    for u in arm_users:
+        uid = _arm_uid(u)
+        if uid is not None and uid in live:
+            skip.add(u)
+            print("skip rotating arm-%s transcripts: claude still running"
+                  % u.rsplit("_", 1)[-1].upper())
+    files = [(u, p) for u, p in _transcript_files(arm_users, homes_root)
+             if u not in skip]
+    if not files:
+        return 0
+    dst_root = _archive_stamp("-transcripts", archive_dir)
+    moved, failed = {}, []
+    for u, p in files:
+        slug = os.path.basename(os.path.dirname(p))
+        if _move_to_archive(p, os.path.join(dst_root, u, slug)):
+            moved[u] = moved.get(u, 0) + 1
+        else:
+            failed.append(p)
+    if moved:
+        detail = ", ".join("arm-%s: %d" % (u.rsplit("_", 1)[-1].upper(), n)
+                           for u, n in sorted(moved.items()))
+        print("rotated %d transcripts (%s) -> %s"
+              % (sum(moved.values()), detail, dst_root), flush=True)
+    if failed:
+        # 搬不动 = 门静默失效。宁可拒绝开跑，也不让本臂读到自己搬不走的旧会话。
+        raise RuntimeError(
+            "有 %d 份 transcript 搬不动（权限？），它们仍可被本臂读到，拒绝开跑：\n  %s"
+            % (len(failed), "\n  ".join(failed[:10])))
+    return sum(moved.values())
+
+
+def _tmp_name_allowed(name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, pat) for pat in TMP_ALLOW_PATTERNS)
+
+
+def _looks_like_mktemp(name: str) -> bool:
+    """mktemp -d 的目录名（tmp + 随机串）。这是运行环境，不是题目产物。"""
+    return re.fullmatch(r"tmp[0-9A-Za-z_.-]{6,}", name) is not None
+
+
+def _tmp_leftovers(tmp_root: str = None, arm_users=None) -> list:
+    """扫 /tmp 顶层，返回 [(user, path)]：臂用户留下的题目产物。
+
+    判污染的正向规则（不穷举编译器临时文件，它们会一直长）：
+      * 属主是 opb_a/opb_b/opb_c/opb_d 之一，且不在白名单里；且
+      * 是**目录**，或扩展名 ∈ TMP_ARTIFACT_EXTS（源码/结果/报告）。
+    于是 `tmpabc.s`、`*.hsaco`、`*.so`、`tmpabcdefgh/`（mktemp 目录）全部
+    自然放过，而 `/tmp/moe_final/`、`/tmp/recover_moe/`（目录）、
+    `/tmp/impl.py`、`/tmp/bench_std.json`（文件）会被拦。
+    """
+    tmp_root = tmp_root or TMP_ROOT
+    arm_users = arm_users or ARM_USERS
+    uids = _arm_uids(arm_users)
+    if not uids:
+        return []
+    try:
+        names = sorted(os.listdir(tmp_root))
+    except OSError:
+        return []
+    bad = []
+    for name in names:
+        if _tmp_name_allowed(name):
+            continue
+        p = os.path.join(tmp_root, name)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        u = uids.get(st.st_uid)
+        if u is None:
+            continue
+        is_dir_like = os.path.isdir(p)  # 跟随符号链接：dir-link 也算目录
+        if is_dir_like:
+            if _looks_like_mktemp(name) and not os.path.islink(p):
+                continue
+        elif os.path.splitext(name)[1].lower() not in TMP_ARTIFACT_EXTS:
+            continue
+        bad.append((u, p))
+    return bad
+
+
+def guard_tmp_clean(tmp_root: str = None, arm_users=None,
+                    archive_dir: str = None) -> int:
+    """扫 /tmp 顶层：臂用户留下的题目产物一律判污染，拒绝开跑。
+
+    ## 为什么（2026-12-02 实测，D 臂）
+
+    `guard_run_tree_clean` / `guard_homes_clean` 只管住了跑批树和家目录，
+    **/tmp 是第三个漏勺**：D 臂读了 `/tmp/moe_final/IMPL_MINE_BACKUP.py`
+    （完整实现）、`/tmp/moe_final/results/bench_std.json`（实测数字），
+    还 `cp` 了 `/tmp/recover_moe/007_*_reference.py`（参考实现）。
+    `/tmp/moe_final` 属主是 `opb_a`、权限 755——**跨臂可读**，别的臂也能拿。
+
+    这不是"agent 不听话"：工具链没藏，它就去翻了。修法是让 /tmp 顶层不存在
+    「上一个自己」的产物。
+
+    ## 规则
+
+    命中条件：属主是臂用户，**且**（是目录，或扩展名是源码/结果/报告）。
+    白名单 TMP_ALLOW_PATTERNS 兜住运行环境（跑批树、归档区、Claude/HIP/torch
+    的临时目录）。实测 2026-12-02：本规则在真实 /tmp 命中 201 项，12,133 项
+    编译器临时文件被自然排除——如果按"属主对就算"，门每次都会拦着跑不了。
+
+    ## 默认拒绝，`OPB_GUARD_FIX=1` 时自动归档
+
+    默认抛 RuntimeError 并列清单（让人看见：/tmp 有残留说明上一轮隔离漏了）。
+    设 `OPB_GUARD_FIX=1` 时改为搬到 `<ARCHIVE_DIR>/<时间戳>-tmp/<user>/` 并打
+    **WARN 清单**后放行——批次可以一行 `OPB_GUARD_FIX=1 bash run_batch.sh` 跑，
+    日志里仍有证据，且文件不删。搬不动的项仍会拒绝开跑（否则门静默失效）。
+    """
+    tmp_root = tmp_root or TMP_ROOT
+    bad = _tmp_leftovers(tmp_root, arm_users)
+    if not bad:
+        return 0
+    dst = _archive_stamp("-tmp", archive_dir)
+    if os.environ.get("OPB_GUARD_FIX") == "1":
+        moved, failed = 0, []
+        for u, p in bad:
+            if _move_to_archive(p, os.path.join(dst, u)):
+                moved += 1
+            else:
+                failed.append(p)
+        print("WARN: /tmp 顶层有 %d 项臂用户残留，已归档 %d 项 -> %s（mv，不删）"
+              % (len(bad), moved, dst), flush=True)
+        for u, p in bad:
+            print("WARN tmp-leftover %s %s" % (u, p), flush=True)
+        if failed:
+            raise RuntimeError(
+                "OPB_GUARD_FIX=1 但有 %d 项搬不动（权限？），仍可被本臂读到，"
+                "拒绝开跑：\n  %s" % (len(failed), "\n  ".join(failed[:10])))
+        return moved
+    lines = [
+        "/tmp 顶层有 %d 项是臂用户留下的题目产物（实现/结果/目录），本臂能直接"
+        "读到上一轮的东西——说明上一轮隔离没清干净，三臂不再可比：" % len(bad),
+    ]
+    for u, p in bad:
+        lines.append("  %s  %s" % (u, p))
+    lines.append("搬到 %s 再跑（mv，不删）：" % dst)
+    lines.append("  mkdir -p %s && mv <上面每一项> %s/<对应臂用户>/" % (dst, dst))
+    lines.append("或者 OPB_GUARD_FIX=1 重跑：门会自动归档这些项（保留 WARN 清单），"
+                 "不再中断批次。")
+    raise RuntimeError("\n".join(lines))
+
+
 def prepare_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     """建 runs/<arm>/<task>/attempt-N/ 并 chmod 777。返回 cwd。
 
@@ -259,6 +573,10 @@ def prepare_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     attempt-1，真正的那次就变成 attempt-2、被下游忽略，等于白跑。
     """
     guard_run_tree_clean(task_id)
+    # 非隔离臂（B）也走这两道门：transcript 轮转是日志卫生（每轮必产生，
+    # 只搬不拦），/tmp 顶层残留是隔离前提（默认拦）。
+    guard_transcripts_clean()
+    guard_tmp_clean()
     if dry_run:
         cwd = os.path.join(RUNS_DIR, f"arm-{arm.upper()}", task_id, "_dry-run")
         os.makedirs(cwd, exist_ok=True)
@@ -353,8 +671,13 @@ def isolated_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     # **三条臂走的是这个函数，不是 prepare_cwd**（2026-12-02 实测）：
     # 有独立 unix 用户时 _isolated_arm() 为真，根目录是 ISOLATED_ROOT。
     # 守卫装错位置 = 永不触发的门。
+    #
+    # 四道门。前三道拦（RuntimeError）：跑批树只许 attempt-N、home 只许隐藏项、
+    # /tmp 顶层不许有上一轮产物；第一道不拦、只搬（日志轮转）：历轮 transcript。
+    guard_transcripts_clean()
     guard_run_tree_clean(task_id, ISOLATED_ROOT)
     guard_homes_clean()
+    guard_tmp_clean()
     if dry_run:
         cwd = os.path.join(ISOLATED_ROOT, f"arm-{arm.upper()}", task_id, "_dry-run")
         os.makedirs(cwd, exist_ok=True)
