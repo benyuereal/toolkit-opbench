@@ -1311,7 +1311,20 @@ def _persist_attempt_back(arm: str, cwd: str, record: dict) -> dict:
         pmod = _ilu.module_from_spec(spec)
         spec.loader.exec_module(pmod)
         out = {}
+        _skills_root = os.path.join(skill_root, "Plugins", "ops", "skills")
         for name in sorted(cards):
+            # ① 不是仓库卡（agent 在 attempt 里自建的副本）→ 跳过，不算失败
+            if not os.path.isdir(os.path.join(_skills_root, name)):
+                out[name] = {"ok": True, "skipped": [
+                    {"what": "card", "why": "不是仓库卡（agent 自建副本），不写回"}]}
+                continue
+            # ② 本卡本轮没有账本 → 没参与，跳过
+            _led = _glob.glob(os.path.join(
+                cwd, "skill", "Plugins", "ops", "skills", name, "runs", "loop", "*.jsonl"))
+            if not _led:
+                out[name] = {"ok": True, "skipped": [
+                    {"what": "ledger", "why": "本卡本轮无账本，不写回"}]}
+                continue
             try:
                 out[name] = pmod.persist_attempt(cwd, name, repo_root=skill_root)
             except Exception as e:                    # noqa: BLE001
