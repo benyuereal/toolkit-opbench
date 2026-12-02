@@ -257,7 +257,12 @@ def stage_files(cwd: str) -> list[str]:
     #                      候选排序（见 engine/nextstep.py::read_knowledge）。
     shutil.copytree(
         SKILL_ROOT, dst,
-        ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "runs",
+        # `runs/` **不排除**（2026-12-03 业主批准）：让 attempt-2 起跑能看到
+        # attempt-1 的账本/收据 → 有状态（carryover>0）。
+        # **只拷入、不靠它回写**；`.artifacts/` 按 attempt 名分目录，
+        # 跨 attempt 不可复用，继续排除。
+        # 配套：`launch.py::_loop_evidence` 改「只数本轮之后的记录」。
+                ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc",
                                     ".artifacts"),
         symlinks=True,
     )

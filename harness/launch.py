@@ -1635,7 +1635,7 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
         # 交付物在就按完成算（token/轮次这类指标此时确实拿不到，record 里
         # early_stop=true 让报告能把这批单元单独列出来，不混进效率均值）。
         record["stop_reason"] = "delivered"
-        record["loop_evidence"] = _loop_evidence(cwd)
+        record["loop_evidence"] = _loop_evidence(cwd, (record or {}).get("started_at"))
         if _has_deliverable(cwd):
             return "ok", proc.returncode, wall, sess
         return "timeout", proc.returncode, wall, sess
@@ -1665,7 +1665,7 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
     # yaml 卡（是知识卡，不是能跑的卡目录）。硬判会把这两题的 C 臂一律
     # 判 invalid——测出来的是"它找不到卡"，不是"skills 有没有用"。
     # 证据仍写进 record，报告里单独统计，让"哪道题它走了 loop"可见。
-    record["loop_evidence"] = _loop_evidence(cwd)
+    record["loop_evidence"] = _loop_evidence(cwd, (record or {}).get("started_at"))
     if not _has_deliverable(cwd):
         return "incomplete", proc.returncode, wall, sess
     return "ok", proc.returncode, wall, sess
@@ -1690,7 +1690,7 @@ def enforce_loop_gate(arm: str, requires_loop: bool, cwd: str, record: dict) -> 
     """
     if arm != "C" or not requires_loop:
         return record
-    record["loop_evidence"] = _loop_evidence(cwd)
+    record["loop_evidence"] = _loop_evidence(cwd, (record or {}).get("started_at"))
     if not record["loop_evidence"] and str(record.get("status")) == "ok":
         record["status"] = "invalid:no_loop_evidence"
         record["note"] = ("C 臂交付里没有 runs/loop/*.jsonl："
@@ -2312,22 +2312,50 @@ def _has_deliverable(cwd: str) -> bool:
 
 
 
-def _loop_evidence(cwd: str) -> list[str]:
-    """在 cwd 下找 loop.py 的迭代流水。
+def _loop_evidence(cwd: str, started_at: str | None = None) -> list:
+    """本轮**自己产生**的账本文件（文件里至少有一条 ts >= 起跑时刻的记录）。
 
-    只做统计用（`record["loop_evidence"]`），**不再作为判定依据**。
-    报告里按臂汇总"这道题走没走 loop"，是 C 臂是否真用上知识库的一个旁证。
+    ## 为什么按 ts 过滤（2026-12-03 业主批准的有状态改动）
+
+    把 `runs/` 纳入 staged 后，attempt-2 能看到 attempt-1 的账本 —— 这是有状态的前提。
+    但这样 `runs/loop/*.jsonl` 会**事先就有旧记录**：
+    只判"文件存在"的话这个门永远通过（agent 什么都不做也算过了）。
+
+    所以按 `ts` 与 `record["started_at"]` 比较，**只认本轮之后的**。
+
+    `started_at` 形如 `2026-12-03T04:34:01+08:00`；账本 `ts` 形如
+    `2026-12-03T04:35:12`（本地、无时区）→ 取前 19 字符按字符串比较
+    （同机同时区、格式一致）。
     """
-    # **必须 os.walk**：glob 默认不进入 `.` 开头的目录，而 P2 之后账本在
-    # `.artifacts/<arm>/<op>_<attempt>/runs/loop/` —— 用 glob 得到 0 条，
-    # 把"跑了引擎"误判成"没跑"（2026-11-29 实测三题 C 全 invalid）。
+    cutoff = str(started_at)[:19] if started_at else ""
     out = []
     for root, _dirs, files in os.walk(cwd):
-        if os.path.basename(root) == "loop" and \
-                os.path.basename(os.path.dirname(root)) == "runs":
-            out += [os.path.join(root, f) for f in files if f.endswith(".jsonl")]
+        if os.path.basename(root) != "loop" or \
+                os.path.basename(os.path.dirname(root)) != "runs":
+            continue
+        for f in files:
+            if not f.endswith(".jsonl"):
+                continue
+            p = os.path.join(root, f)
+            if not cutoff:
+                out.append(p)
+                continue
+            try:
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            d = json.loads(line)
+                        except ValueError:
+                            continue
+                        if str(d.get("ts") or "")[:19] >= cutoff:
+                            out.append(p)
+                            break
+            except OSError:
+                continue
     return sorted(set(out))
-
 
 def _kill_tree(pid: int) -> None:
     """递归杀掉 pid 及其所有后代。先 SIGKILL 子进程，再杀自己。"""
