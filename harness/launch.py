@@ -1307,6 +1307,16 @@ def enforce_trace(arm: str, cwd: str, record: dict) -> dict:
     if record.get("allow_empty_trace") or os.environ.get("OPBENCH_ALLOW_EMPTY_TRACE"):
         record["trace"]["exempt"] = True
         return record
+    # **被超时杀掉的样本不算空 trace**：`--output-format json` 只在进程正常退出时
+    # 一次性写 stdout，SIGKILL 之后什么都不会留下。2026-12-02 实测：三臂都跑满
+    # 2400s 被 kill，exit_code=-9、status_note=timeout_with_deliverable，
+    # 结果连 D 那份「交付物合规 + 精度通过」的样本也被判成 invalid:no_trace。
+    # 这里只对「正常退出却一个字没留」判无效。
+    if str(record.get("status_note") or "") == "timeout_with_deliverable" or \
+            (isinstance(record.get("exit_code"), int) and record["exit_code"] < 0):
+        record["trace"]["exempt"] = True
+        record["trace"]["note"] = "进程被超时杀掉：stdout 来不及落盘，不代表没留痕"
+        return record
     if str(record.get("status")) == "ok":
         record["status"] = "invalid:no_trace"
         record["note"] = ("trace 为空（_stdout.jsonl 0 字节）：这一场推理无法复盘，"

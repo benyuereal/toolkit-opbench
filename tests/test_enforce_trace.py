@@ -62,3 +62,24 @@ def test_exempt_env_allows_empty(cwd, monkeypatch):
     monkeypatch.setenv("OPBENCH_ALLOW_EMPTY_TRACE", "1")
     r = enforce_trace("C", cwd, _rec())
     assert r["status"] == "ok"
+
+
+def test_timeout_killed_run_is_not_invalidated(cwd):
+    """被超时杀掉的样本：stdout 来不及落盘，不能因此判无效。
+
+    2026-12-02 实测：三臂都跑满 2400s 被 SIGKILL（exit_code=-9、
+    status_note=timeout_with_deliverable），连「交付物合规 + 精度通过」的 D 臂
+    也被判成 invalid:no_trace —— 这道门把好样本一起杀了。
+    """
+    r = enforce_trace("D", cwd, _rec(status="ok",
+                                     status_note="timeout_with_deliverable",
+                                     exit_code=-9))
+    assert r["status"] == "ok"
+    assert r["trace"]["exempt"] is True
+    assert "超时" in r["trace"]["note"]
+
+
+def test_negative_exit_code_alone_also_exempts(cwd):
+    r = enforce_trace("C", cwd, _rec(status="ok", exit_code=-9))
+    assert r["status"] == "ok"
+    assert r["trace"]["exempt"] is True
