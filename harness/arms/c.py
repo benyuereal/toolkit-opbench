@@ -44,9 +44,10 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 
 你只有一次机会。顺序是**硬性**的：
 
-1. （≤20 分钟）写出实现，并用 `<卡>/runs/loop/` 的账本证明确实跑了 loop.py
-2. （≤15 分钟）跑出数字，写 `results/bench_std.json`
-3. **写完 `bench_std.json` 之后再考虑优化** —— 没有这个文件，本轮 0 分
+1. （前 60% 预算）写出实现 + 跑出数字，落 `results/bench_std.json`，
+   并用 `<卡>/runs/loop/*.jsonl` 的账本证明确实跑了 `loop.py`
+2. （之后）补 `report.md`
+3. **交付之后才考虑优化** —— 没有 `bench_std.json`，本轮 0 分
 
 **禁止**：在产出 `bench_std.json` 之前翻仓库、读其它卡、比对历史。
 那些事情在交完数字之后做。
@@ -135,21 +136,32 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 4. **结论**：还有没有空间、受什么支配（给出 `launch_us / t_actual`）
 5. 复跑命令
 
-**时间盒**：`bench_std.json` ≤45 分钟；`report.md` 初版 ≤70 分钟；余下时间才做细探针。
-实测（2026-11-29）：C 臂把 90 分钟全花在探针上，`bench_std` 交了、`report.md` 没交 —— 等于没答题。
+**时间盒**：`bench_std.json` 必须在**预算的前 60%** 内产出（2400s 预算 ⇒ 约 24 分钟），`report.md` 紧随其后，剩下的时间才做细探针。
+
+**探针不是进度。** 2026-11-29 与 12-02 两次实测：C 臂把时间全花在探活/测峰值上，`bench_std.json` 没交或交了个错的 —— 直接 0 分。
+想知道天花板（GEMM 峰值、launch 开销）可以，但**必须在交付之后**。
 
 ## 本机事实
 
 gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / nvidia-smi / K100）。
 ## 交付物（判分只读这一个文件）
-`results/bench_std.json` 必须用题面的键名：
-- `shapes[]`，每档含 `uuid`（**取自题目 workload，例如 pub-4096 / pub-8192**）、
-  `axes`、`median_ms`、`min_ms`、`iters`、`warmup`；
-- `impl` 指向**你自己的**入口（文件:入口）。
-用引擎出数时：`loop.py run <候选> --bench-std results/bench_std.json \
-  --bench-uuid-map prefill-4k=pub-4096,prefill-8k=pub-8192 \
-  --impl-str "impl.py:gemm"`。
-写成卡内形状名（prefill-*）或指向引擎的 ab.py 都会被判无效。
+
+`results/bench_std.json` 的 `uuid` **必须逐字抄题目 `workload.jsonl` 里的**：
+
+- `shapes[]`，每档含 `uuid`、`axes`、`median_ms`、`min_ms`、`iters`、`warmup`
+- `impl` 指向**你自己的**入口（文件:入口）
+
+**不要照抄任何示例里的 uuid** —— 本模板以前写过 `pub-8192` / `prefill-*` 这类
+别的题的名字，那是错的，照着写会被判 `invalid:deliverable_schema`。
+交之前自己核一遍：
+
+    python3 - <<'EOF'
+    import json, glob, os
+    wl = [json.loads(l) for l in open(glob.glob('**/workload.jsonl', recursive=True)[0]) if l.strip()]
+    want = [w.get('uuid') or w.get('id') for w in wl]
+    got  = [s['uuid'] for s in json.load(open('results/bench_std.json'))['shapes']]
+    print('题面要求', want); print('你的文件', got); print('一致' if set(want) == set(got) else '★★ 不一致，改 ★★')
+    EOF
 """
 
 
