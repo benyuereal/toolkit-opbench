@@ -1,0 +1,95 @@
+{
+  "id": "moe-layer-l1-opt-b",
+  "kind": "kernel",
+  "family": "moe",
+  "tier": "L1",
+  "precision": [
+    "bfloat16"
+  ],
+  "axes": {
+    "M": {
+      "type": "var",
+      "domain": {
+        "values": [
+          2048,
+          4096
+        ]
+      }
+    },
+    "E": {
+      "type": "const",
+      "value": 8
+    },
+    "H": {
+      "type": "const",
+      "value": 1024
+    },
+    "I": {
+      "type": "const",
+      "value": 512
+    }
+  },
+  "inputs": {
+    "x": {
+      "shape": [
+        "M",
+        "H"
+      ],
+      "dtype": "bfloat16"
+    },
+    "gate_w": {
+      "shape": [
+        "E",
+        "H"
+      ],
+      "dtype": "bfloat16"
+    },
+    "w1": {
+      "shape": [
+        "E",
+        "I",
+        "H"
+      ],
+      "dtype": "bfloat16"
+    },
+    "w3": {
+      "shape": [
+        "E",
+        "I",
+        "H"
+      ],
+      "dtype": "bfloat16"
+    },
+    "w2": {
+      "shape": [
+        "E",
+        "H",
+        "I"
+      ],
+      "dtype": "bfloat16"
+    }
+  },
+  "outputs": {
+    "y": {
+      "shape": [
+        "M",
+        "H"
+      ],
+      "dtype": "bfloat16"
+    }
+  },
+  "tolerance": {
+    "rtol": 0.02,
+    "atol": 0.05
+  },
+  "reference": "reference.py",
+  "dcu": {
+    "peak_constant": "peak_achievable:bf16",
+    "baseline_impl": "impl-a（<卡>/baselines/impl.py，pub-2048=0.1824ms / pub-4096=0.2880ms）",
+    "work": "2*M*TOPK*(2*I*H + H*I) + 2*M*E*H",
+    "work_unit": "flop",
+    "min_l2_flush_mb": 16,
+    "needs_gpu": true,
+    "target_note": "必须低于 impl-a 才算进展：pub-2048 < 0.1824 ms"
+  }
+}

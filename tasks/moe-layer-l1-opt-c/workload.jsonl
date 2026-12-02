@@ -1,0 +1,2 @@
+{"axes": {"M": 2048}, "inputs": {"x": {"type": "random"}, "gate_w": {"type": "random"}, "w1": {"type": "random"}, "w3": {"type": "random"}, "w2": {"type": "random"}}, "uuid": "pub-2048", "split": "public"}
+{"axes": {"M": 4096}, "inputs": {"x": {"type": "random"}, "gate_w": {"type": "random"}, "w1": {"type": "random"}, "w3": {"type": "random"}, "w2": {"type": "random"}}, "uuid": "pub-4096", "split": "public"}

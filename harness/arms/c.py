@@ -53,10 +53,32 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 **为什么必须**：不加载它，你会靠 `cat` 读引擎源码去猜流程 —— 实测这样要花 10 分钟，
 而且会漏掉引擎的六道门和五元组口径。加载只要 30 秒。
 
-## 引擎是唯一的测量入口（不是"参考"）
+## 口径：本卡用 `event_batched`（已在卡的 bench_args 里）
 
-**所有测量必须走 `loop.py run`。** 直接跑 `bench/ab.py` / `acc_probe.py` 会被
-PreToolUse Hook 拦下（exit 2）—— 那不是告警，是硬阻断。
+`event_batched` 与 opbench/harness 完全同协议（每轮一个 event 对、循环内不同步、
+L2 flush 在 event 对之外、末尾只同步一次）。
+
+**不要自己改口径，也不要和 `event_isolated` 的数混比** —— 两者不可比：
+小算子上 event_isolated 会把 Python 派发算进区间（实测同一实现 38.6 µs vs 9.3 µs）。
+`knowledge/best_known.json` 里的 0.1824 ms 是**旧口径（event_isolated）**，
+和新口径的数**不能直接比**；本轮以同一次 A/B 里的 base 实测值为准。
+
+---
+
+## 引擎是唯一能产出「可写进结论的数字」的地方
+
+**你可以自由写脚本、自由跑**（per-kernel 归因、PMC 复现、扫参 —— 都要写）。
+区别只在**这些数字能不能进结论**：
+
+- 你自己 measure 出来的数 → **diagnostic**：报告里必须标 `[diag]`，不计入结论
+- 引擎发的**收据**（`runs/receipts/`）里的数 → **claimable**：唯一能写进结论的
+
+**引擎产物 agent 不能写**：`runs/loop/`（账本）、`results/bench_std.json`（交付物）、
+`runs/receipts/`（收据）、`baselines/base.json`、`knowledge/best_known.json`。
+那不是"禁止跑"，是"**不许伪造**"——账本/交付物/收据只能由引擎生成。
+
+所以：**测量要 claim，必须走 `loop.py run`**（它会写收据）。直接跑 `ab.py` 也能出数，
+但那个数没有收据，只能当 diagnostic。
 
     python3 -I skill/Plugins/ops/engine/loop.py -C <卡> run <tag> \
         --deliver results/bench_std.json --report report.md
@@ -143,7 +165,7 @@ mkdir -p runs/pmc
 
     python3 -I skill/Plugins/ops/engine/loop.py -C <卡> record --tag <名> \
         --impl "<文件>:<入口>" --ms <中位毫秒> --base-ms <基线毫秒> \
-        --mode event_isolated --command "<完整复跑命令>" \
+        --mode event_batched --command "<完整复跑命令>" \
         [--max-ulp <最差 ULP>] [--cosine <值>]
 
 **C. 多轮自动编排**（队列空了会自动 forge 候选）：
@@ -163,6 +185,21 @@ mkdir -p runs/pmc
 
 **没有语义相同的现成卡** → `python3 -I skill/Plugins/scripts/op_bootstrap.py` 建一张。
 **「没有现成卡」不是退回无记录测量的理由** —— 你可以测，但必须 record。
+
+## 预算门：账本为空之前别烧预算做长分析
+
+引擎会看剩余预算。**账本还是 0 条时，剩余预算 <50% 就会拦掉 >60s 的长命令**
+（探针、扫参、长时间采集都算），只放行 `loop.py ... run`。
+
+**这不是刁难**：没有收据的测量进不了结论，先把测量链路走通再做大分析。
+一旦账本非空，本门自动放行 —— 之后写探针、做归因都不受影响。
+
+最短路径（一条命令就能落账并产交付物）：
+
+    python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> run impl-a \
+        --bench-std results/bench_std.json --report report.md
+
+---
 
 ## 时间盒
 
