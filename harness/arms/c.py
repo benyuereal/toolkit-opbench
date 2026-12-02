@@ -193,10 +193,23 @@ def stage_files(cwd: str) -> list[str]:
     if os.path.exists(dst):
         shutil.rmtree(dst)
     # 不拷 .git：省 26 MB，且避免副本被误当成独立仓库。
+    #
+    # **知识 / 证据分离**（2026-12-02 实测的「引擎瞎了」根因）：排除 `runs/`
+    # 对**证据**是对的，但顺手把**知识**也删了，引擎于是把「本轮没账本」误判成
+    # 「这张卡没有历史」。三类目录的边界是硬的：
+    #   * `runs/`       —— 引擎运行账本 = **证据**。继续排除：loop-evidence 门
+    #                      要求本臂本轮自己产生记录，拷进去等于凭空有证据。
+    #   * `.artifacts/` —— 运行态（账本/基线晋升/判分缓存），同上，继续排除。
+    #   * `knowledge/`  —— 卡作者维护的「已知最好成绩」= **知识**。**故意不排**：
+    #                      它让 loop.py 的 status/next 看见卡的历史（moe 卡
+    #                      pub-2048 已知 0.1824 ms），不再建议去跑更慢的
+    #                      baseline-ref 建基线。它不是证据 —— 不进 loop-evidence
+    #                      门、也不参与 claim/D4 轮次统计；引擎侧只用于显示与
+    #                      候选排序（见 engine/nextstep.py::read_knowledge）。
     shutil.copytree(
         SKILL_ROOT, dst,
         ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "runs",
-                                    ".artifacts"),   # 引擎运行账本：拷进去会让 C 臂凭空有 loop 证据
+                                    ".artifacts"),
         symlinks=True,
     )
 
