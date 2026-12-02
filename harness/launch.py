@@ -64,7 +64,12 @@ ENV_FILE = os.environ.get("OPBENCH_ENV", "/workspace/tsoc.env")
 EFFORT = os.environ.get("OPBENCH_EFFORT", "")
 
 # 三臂共用的工具白名单。改它等于改实验条件，三臂必须同步。
-ALLOWED_TOOLS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep", "TodoWrite")
+# `Skill` 必须在列表里：插件里 168 个 SKILL.md 只能通过 Skill 工具加载。
+# 2026-12-02 实测：缺它时 C 臂 8 个会话 ~550 次工具调用里 Skill = 0 次，
+# 168 个 skill 全部不可达，agent 只能靠 Bash + find 全盘搜。
+# **这条是"skill 没注册"的根因**，不是 agent 不听话。
+ALLOWED_TOOLS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep", "TodoWrite",
+                 "Skill")
 # 默认**不设**美元上限（None）。实测 5.0 会在 33 分钟切断三臂，
 # 把 3600s 的时间预算架空。要设就显式传 --max-usd。
 DEFAULT_MAX_USD = None

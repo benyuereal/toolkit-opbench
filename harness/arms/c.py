@@ -19,6 +19,7 @@
 
 `settings.local.json` 启用 plugin，`CLAUDE.md` 列清单；两者缺一不可。
 """
+import json
 import os
 import shutil
 import subprocess
@@ -219,8 +220,24 @@ def stage_files(cwd: str) -> list[str]:
     claude_dir = os.path.join(cwd, ".claude")
     os.makedirs(claude_dir, exist_ok=True)
     settings = os.path.join(claude_dir, "settings.local.json")
+    # ---- PreToolUse hook：把「流程不可跳过」变成机制事实 ----
+    # 提示词是请求，不是保证（2026-12-02 实测：C 臂 0 次 Skill、从没做 roofline
+    # 就直接手写 bench）。hook 在工具调用前触发，不依赖 agent 决定。
+    # 守两条：① 测量只能走 loop.py（拦直接跑 bench/ab.py）
+    #        ② 优化类实验前必须已有 roofline.json（baseline 豁免）
+    _gate = os.path.join(cwd, LINK_NAME, "Plugins", "ops", "hooks", "gate_check.py")
+    _hooks = {
+        "PreToolUse": [{
+            "matcher": "Bash",
+            "hooks": [{"type": "command", "command": "%s %s" % (
+                sys.executable if False else "python3", _gate)}],
+        }],
+    }
     with open(settings, "w", encoding="utf-8") as f:
-        f.write('{\n  "enabledPlugins": {"ops@dcu-toolkit-marketplace": true}\n}\n')
+        f.write(json.dumps({
+            "enabledPlugins": {"ops@dcu-toolkit-marketplace": True},
+            "hooks": _hooks,
+        }, ensure_ascii=False, indent=2) + "\n")
     staged.append(os.path.relpath(settings, cwd))
 
     # CLAUDE.md：只说明用什么驱动（loop.py）+ 入口在哪怎么调。
