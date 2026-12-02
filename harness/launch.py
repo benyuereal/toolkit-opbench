@@ -1345,7 +1345,13 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
     #
     # 这不会影响被测模型的行为——只关掉三臂都不需要的旁路请求，
     # 而且三臂一律关掉，保证公平。
+    # 剩余预算给到被测 agent：引擎里原先没有任何 budget/deadline 概念，
+    # agent 只能自己 `date` 手算（2026-12-02 实测 C 臂就这么干的），
+    # 结果最后 2 分 8 秒还在等模型响应、被 SIGKILL 收走。
+    # 传**绝对截止时刻**而不是剩余秒数：进程启动有延迟，秒数会一路是错的。
     env.update({
+        "OPBENCH_DEADLINE_TS": str(int(time.time() + budget_s)),
+        "OPBENCH_BUDGET_S": str(int(budget_s)),
         "CLAUDE_CODE_ENABLE_TELEMETRY": "0",
         "DISABLE_TELEMETRY": "1",
         "DISABLE_ERROR_REPORTING": "1",
@@ -1378,6 +1384,10 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
         if _dev:
             _pin = (f"export HIP_VISIBLE_DEVICES={_dev} "
                     f"CUDA_VISIBLE_DEVICES={_dev} OPS_GPU={_dev} && ")
+        # 预算截止时刻也要进子 shell：su 路径不走 env=，上面 env.update 的
+        # OPBENCH_DEADLINE_TS 到不了被测进程（和 HIP_VISIBLE_DEVICES 同一个坑）。
+        _pin += (f"export OPBENCH_DEADLINE_TS={int(time.time() + budget_s)} "
+                 f"OPBENCH_BUDGET_S={int(budget_s)} && ")
         # 遥测那几个也得在子 shell 里再 export 一次（见上面 env.update 的说明）。
         _quiet = ("export CLAUDE_CODE_ENABLE_TELEMETRY=0 DISABLE_TELEMETRY=1 "
                   "DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1 "

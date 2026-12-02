@@ -115,8 +115,12 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 
    ```bash
    python3 -I <skill根>/Plugins/ops/engine/loop.py -C <卡目录> run <tag> \
-       --deliver results/bench_std.json
+       --deliver results/bench_std.json --report report.md
    ```
+
+   **`--report report.md` 别省**：`report.md` 和 `bench_std.json` 并列都是硬交付物，
+   缺报告按未完成。实测 2026-12-02：C 臂把 `next` 打印的这条命令复制时删掉了
+   `--report`，然后说了三次"先写报告"、一次没写，最后被预算切断。
 
    它会把数字连 `detail.generated_by` 一起写到交付位置，并校验形状名
    （`uuid` 不能是 `default`）。手写的 `bench_std.json` 会被判
