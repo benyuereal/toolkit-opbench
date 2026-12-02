@@ -201,6 +201,48 @@ def guard_run_tree_clean(task_id: str, root: str = None) -> None:
     raise RuntimeError("\n".join(lines))
 
 
+def guard_homes_clean(arm_users=None, homes_root: str = "/home") -> None:
+    """臂用户的 home 里除了隐藏项不许有别的东西，否则拒绝开跑。
+
+    ## 为什么（2026-12-02 12:00 实测）
+
+    `guard_run_tree_clean` 只管住了 `/tmp/opbench-run/arm-X/<task>/`，
+    **家目录是第二个漏勺**：arm-A 的 `/home/opb_a/` 里留着上一轮的
+    `moe_work/`（能直接跑的 impl.py）、`moe_backup/`（完整 bench_std.json，
+    0.2753/0.3514 ms）、`dbg/`、`results/`。A 臂起跑 2 分钟就
+    `cat ~/moe_backup/results/bench_std.json`，白拿一份交付物。
+
+    隐藏项一律放行：`.claude/`（会话记录，是证据）、`.bashrc`、`.cache/`、
+    `.triton/` 等都是运行环境，不是题目产物。**非隐藏项按定义就是 agent
+    或上轮跑批留下的东西。**
+    """
+    if arm_users is None:
+        arm_users = ("opb_a", "opb_b", "opb_c", "opb_d")
+    bad = []
+    for u in arm_users:
+        h = os.path.join(homes_root, u)
+        if not os.path.isdir(h):
+            continue
+        try:
+            names = sorted(os.listdir(h))
+        except OSError:
+            continue
+        for n in names:
+            if n.startswith("."):
+                continue
+            bad.append((u, os.path.join(h, n)))
+    if not bad:
+        return
+    dst = os.path.join(ARCHIVE_DIR, time.strftime("%Y%m%d_%H%M%S") + "-homes")
+    lines = ["臂用户的 home 被污染：以下 %d 项不是隐藏文件，臂能直接读到上一轮的"
+             "产物（实现/交付物/调试脚本）——" % len(bad),
+             "这会让该臂省掉「自己写实现」这一步，三臂不再可比。"
+             "搬到 %s 再跑（不删）：" % dst]
+    for u, b in bad:
+        lines.append("  mv %s %s/" % (b, dst))
+    raise RuntimeError("\n".join(lines))
+
+
 def prepare_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     """建 runs/<arm>/<task>/attempt-N/ 并 chmod 777。返回 cwd。
 
@@ -312,6 +354,7 @@ def isolated_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     # 有独立 unix 用户时 _isolated_arm() 为真，根目录是 ISOLATED_ROOT。
     # 守卫装错位置 = 永不触发的门。
     guard_run_tree_clean(task_id, ISOLATED_ROOT)
+    guard_homes_clean()
     if dry_run:
         cwd = os.path.join(ISOLATED_ROOT, f"arm-{arm.upper()}", task_id, "_dry-run")
         os.makedirs(cwd, exist_ok=True)
