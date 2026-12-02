@@ -591,11 +591,66 @@ def prepare_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
         _n, cwd = _next_attempt(base)
         os.makedirs(cwd)
 
-    _populate_cwd(cwd)
+    _populate_cwd(cwd, task_id)
     return cwd
 
 
-def _populate_cwd(cwd: str) -> None:
+#: 题目**输入**文件白名单（相对 tasks/<task>/）。**答案侧一律不拷**：
+#: `definition.json`（含 expected_verdict）、`reference.py`、`baselines/`、`expect.md`。
+TASK_INPUT_FILES = ("workload.jsonl", "task.md")
+
+
+def _stage_task_inputs(cwd: str, task_id: str):
+    """把 `tasks/<task>/` 的输入文件拷进 cwd 的 `tasks/<task>/`，返回清单。
+
+    ## 为什么（2026-12-02 22:53 实测）
+
+    `task.md:51` 要求「`uuid` 必须取自 `tasks/moe-layer-l1/workload.jsonl`」，
+    但 `_populate_cwd` 从来没拷过 tasks/。于是 agent 前 120 秒在
+    `find / -name "*workload*"`，**一次引擎命令都没发**。
+    这是**我们自己的装配缺陷**，不能拿去当"agent 不进引擎"的证据。
+
+    注意：判分侧（deliverable 校验）本来就按 `tasks/<task>/workload.jsonl` 读，
+    所以这里拷的是同一份真源，不引入第二份真相。
+    """
+    if not task_id:
+        return []
+    try:
+        src_dir = task_dir(task_id)
+    except (SystemExit, Exception):        # noqa: BLE001
+        return []
+    if not src_dir or not os.path.isdir(src_dir):
+        return []
+    dst_dir = os.path.join(cwd, "tasks", task_id)
+    staged = []
+    for name in TASK_INPUT_FILES:
+        src = os.path.join(src_dir, name)
+        if not os.path.isfile(src):
+            continue
+        os.makedirs(dst_dir, exist_ok=True)
+        dst = os.path.join(dst_dir, name)
+        shutil.copy2(src, dst)
+        try:
+            os.chmod(dst, 0o644)
+        except OSError:
+            pass
+        staged.append("tasks/%s/%s" % (task_id, name))
+    return staged
+
+
+
+def _staged_task_inputs(cwd: str, task_id: str) -> list:
+    """回扫 cwd 下已就位的题目输入（给 meta.json 的 staged 用）。"""
+    if not task_id:
+        return []
+    out = []
+    for name in TASK_INPUT_FILES:
+        p = os.path.join(cwd, "tasks", task_id, name)
+        if os.path.isfile(p):
+            out.append("tasks/%s/%s" % (task_id, name))
+    return out
+
+def _populate_cwd(cwd: str, task_id: str = None):
     """给新建的 cwd 配好权限和子目录。`prepare_cwd` 与 `isolated_cwd` 共用。
 
     ## 为什么必须共用一个实现
@@ -619,6 +674,8 @@ def _populate_cwd(cwd: str) -> None:
         p = os.path.join(cwd, _sub)
         os.makedirs(p, exist_ok=True)
         os.chmod(p, 0o777)
+    # 题目输入就位：task.md 里点名的 workload.jsonl 不拷进来，agent 会满盘找
+    return _stage_task_inputs(cwd, task_id)
 
 
 # A 臂的 cwd 必须搬到仓库之外：cwd 在仓库内时，agent 顺着 `..` 就能
@@ -686,13 +743,13 @@ def isolated_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     if dry_run:
         cwd = os.path.join(ISOLATED_ROOT, f"arm-{arm.upper()}", task_id, "_dry-run")
         os.makedirs(cwd, exist_ok=True)
-        _populate_cwd(cwd)
+        _populate_cwd(cwd, task_id)
     else:
         base = os.path.join(ISOLATED_ROOT, f"arm-{arm.upper()}", task_id)
         os.makedirs(base, exist_ok=True)
         _n, cwd = _next_attempt(base)
         os.makedirs(cwd)
-        _populate_cwd(cwd)
+        _populate_cwd(cwd, task_id)
     # 一臂一用户：把 arm-X 整棵树交给该臂用户并 700，别的臂（另一个用户）就进不来。
     # 只换用户不够——三个臂同用 opbench 时，它们仍能互读对方的 cwd（实测 C 读了 arm-A 的 report.md）。
     #
@@ -1077,6 +1134,13 @@ def run_one(task_id: str, arm: str, budget_s: int,
     else:
         cwd = prepare_cwd(task_id, arm, dry_run=dry_run)
     staged = list(mod.stage_files(cwd) or [])
+    # 题目输入也进 staged：`_populate_cwd` 拷了 tasks/<task>/{workload.jsonl,task.md}，
+    # 但 arm 模块的 stage_files() 不知道这件事。meta 是审计凭证 ——
+    # 报告里说"任务输入就位"必须能在 meta.json 里查到（否则又是一句无据的话）。
+    _ti = _staged_task_inputs(cwd, task_id)
+    for _x in _ti:
+        if _x not in staged:
+            staged.append(_x)
     mounted = list(mod.mount(cwd) or []) if hasattr(mod, "mount") else []
 
     # 该臂的 plugin 根（cwd 内副本）。只有声明了 PLUGIN_SUBDIR 的臂才有。
@@ -1197,10 +1261,76 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_deliverable_provenance(arm, cwd, record)
     enforce_cross_arm_contamination(arm, cwd, record)
 
+    # P0 写回：attempt 产物 → 仓库卡（幂等 + 显式失败 + 读回证据）
+    record["persist"] = _persist_attempt_back(arm, cwd, record)
+
     record["artifacts"] = _collect_artifacts(cwd)
     _write_attempt_meta(cwd, record, prompt)
     _append_trace(record)
     return record
+
+
+def _persist_attempt_back(arm: str, cwd: str, record: dict) -> dict:
+    """P0 写回：把 attempt 的一轮产物同步回仓库级卡目录。
+
+    ## 为什么在 harness 侧（不在引擎侧）
+
+    arm 是一次性沙箱，里面**没有 `.git`**（`arms/c.py::stage_files` 明确不拷）。
+    引擎的 `_loader.REPO_ROOT` 因此在臂内回落到 `attempt/skill/` —— 引擎自己做
+    写回会写进**自己的副本**，等于没写。
+
+    harness 知道真仓库根（`arms/c.py::SKILL_ROOT`），而且它是"拷进去"的那一方；
+    「拷回来」由它负责才是对称的。
+
+    ## 失败必须显式
+
+    写回失败 → `record["status"] = "invalid:persist"`，这一轮交付判 invalid。
+    静默跳过等于「以为有状态，其实没有」——比失败更危险。
+    """
+    try:
+        mod = _arm_module(arm)
+        skill_root = os.path.realpath(str(getattr(mod, "SKILL_ROOT", "") or ""))
+        if not skill_root or not os.path.isdir(skill_root):
+            return {"ok": None, "why": "没有 SKILL_ROOT（该臂不做写回）"}
+        pp = os.path.join(skill_root, "Plugins", "ops", "engine", "persist.py")
+        if not os.path.isfile(pp):
+            return {"ok": None, "why": "persist.py 不存在（跳过）"}
+        # attempt 里用了哪张卡：扫 skill/Plugins/ops/skills/*/
+        import glob as _glob
+        cards = set()
+        for sub in ("runs", "knowledge", "baselines", "results"):
+            for p in _glob.glob(os.path.join(
+                    cwd, "skill", "Plugins", "ops", "skills", "*", sub)):
+                cards.add(os.path.basename(os.path.dirname(p)))
+        if not cards:
+            return {"ok": None, "why": "attempt 里没有卡目录"}
+        import importlib.util as _ilu
+        spec = _ilu.spec_from_file_location("_op_persist", pp)
+        if spec is None or spec.loader is None:
+            return {"ok": None, "why": "persist.py 加载失败"}
+        pmod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pmod)
+        out = {}
+        for name in sorted(cards):
+            try:
+                out[name] = pmod.persist_attempt(cwd, name, repo_root=skill_root)
+            except Exception as e:                    # noqa: BLE001
+                out[name] = {"ok": False,
+                             "errors": [{"what": "persist_attempt",
+                                         "why": "%s: %s" % (type(e).__name__, e)}]}
+        ok = all(bool(v.get("ok")) for v in out.values())
+        res = {"ok": ok, "cards": out}
+        if not ok:
+            record["status"] = "invalid:persist"
+            record["note"] = ("写回失败（显式失败，本轮交付判 invalid）：%s"
+                              % json.dumps({k: v.get("errors") for k, v in out.items()
+                                            if not v.get("ok")},
+                                           ensure_ascii=False)[:400])
+        return res
+    except Exception as e:                            # noqa: BLE001
+        record["status"] = "invalid:persist"
+        record["note"] = "写回异常：%s: %s" % (type(e).__name__, e)
+        return {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
 
 
 def _sha(text: str) -> str:
