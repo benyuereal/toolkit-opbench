@@ -1169,9 +1169,19 @@ def enforce_accuracy(arm: str, cwd: str, record: dict) -> dict:
     rel, entry = impl.rsplit(":", 1)
     rel, entry = rel.strip(), entry.strip()
     ipath = rel if os.path.isabs(rel) else os.path.join(cwd, rel)
+    if not os.path.isfile(ipath) and os.path.isfile(ipath + ".py"):
+        # 臂常把 impl 写成 `impl:moe_layer`（不带 .py）。按文件名找不到就直接判
+        # 「实现不存在」，会把一份**数值正确**的交付判死（2026-12-02 A 臂实测：
+        # cos=0.999991，却因为少了三个字符被判 accuracy FAIL）。
+        ipath = ipath + ".py"
     if not os.path.isfile(ipath):
         record["accuracy"] = {"ok": False, "why": "impl 文件不存在：%s" % rel}
         return record
+    # 实现可能是薄壳（`from fast_impl import moe_layer`）：把它所在目录放进
+    # sys.path，否则 import 兄弟模块直接失败，又会被当成「数值不对」。
+    _impl_dir = os.path.dirname(os.path.abspath(ipath))
+    if _impl_dir not in sys.path:
+        sys.path.insert(0, _impl_dir)
 
     wa = {"g": None}
 
