@@ -35,10 +35,19 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 仓库根必须在 sys.path 最前面（2026-12-02 实测）：裸跑
+# `python3 harness/launch.py` 时 sys.path[0] 是 harness/，仓库根不在路径上，
+# `from bench.data import ...` 会被 PYTHONPATH 里的同名模块抢走 —— 实测
+# /workspace/bench.py 这个散落文件让三条臂在起跑 40 秒内全死
+# （ModuleNotFoundError: No module named 'bench.data'; 'bench' is not a package）。
+# 不依赖调用者的 cwd / PYTHONPATH。
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 TASKS_DIR = os.path.join(ROOT, "tasks")
 RUNS_DIR = os.path.join(ROOT, "runs")
 BASELINES_DIR = os.path.join(ROOT, "baselines")
