@@ -147,6 +147,51 @@ def _next_attempt(base: str) -> tuple[int, str]:
     return n, os.path.join(base, f"attempt-{n}")
 
 
+ARCHIVE_DIR = os.environ.get("OPB_ARCHIVE_DIR", "/tmp/opbench-archive")
+
+
+def guard_run_tree_clean(task_id: str, root: str = None) -> None:
+    """跑批目录里除了 `attempt-N` 不许有别的东西，否则拒绝开跑。
+
+    ## 为什么（2026-12-02 实测，C 臂 moe-layer-l1）
+
+    上一轮的旧 attempt 被手工改名成 `attempt-1.archived-20261202_1055/` 留在
+    **同一个父目录**下。C 臂 30 条命令里有 4 条在读它：从
+    `attempt-2.archived/results/bench_std.json` 拿到 0.5298 ms，就把这当成
+    「历史最好」，而真实最好是 0.1878 ms —— 它的靶子比实际弱 2.8 倍。
+    同时那份 archived 里还躺着一份现成 `impl.py`，只有 C 臂读得到。
+
+    这不是"agent 不听话"：**它按 skill 说的去找历史，找到的是垃圾**。
+    工具链的职责是让这个目录里不存在「上一个自己」。
+
+    允许：`attempt-<数字>/`
+    其余一律报错，并打印可直接粘贴的 mv 命令 —— 归档要搬到 ARCHIVE_DIR，
+    不是删（删还要谨慎）。
+    """
+    root = root or RUNS_DIR
+    if not os.path.isdir(root):
+        return
+    bad = []
+    # 布局是 <root>/arm-<X>/<task>/attempt-N，不是 <root>/<task>/arm-X/
+    for arm_dir in sorted(os.listdir(root)):
+        base = os.path.join(root, arm_dir, task_id)
+        if not os.path.isdir(base):
+            continue
+        for name in sorted(os.listdir(base)):
+            if re.fullmatch(r"attempt-\d+", name):
+                continue
+            bad.append(os.path.join(base, name))
+    if not bad:
+        return
+    dst = os.path.join(ARCHIVE_DIR, time.strftime("%Y%m%d_%H%M%S"))
+    lines = ["跑批目录被污染：以下 %d 项不是 attempt-N，臂能直接读到上一轮的产物——"
+             % len(bad),
+             "这会让三臂信息不对称（谁翻到谁占便宜），必须搬到 %s 再跑：" % dst]
+    for b in bad:
+        lines.append("  mv %s %s/" % (b, dst))
+    raise RuntimeError("\n".join(lines))
+
+
 def prepare_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     """建 runs/<arm>/<task>/attempt-N/ 并 chmod 777。返回 cwd。
 
@@ -162,6 +207,7 @@ def prepare_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     dry_run 落到 `_dry-run/`，**不占 attempt 号**：一次预演若占掉
     attempt-1，真正的那次就变成 attempt-2、被下游忽略，等于白跑。
     """
+    guard_run_tree_clean(task_id)
     if dry_run:
         cwd = os.path.join(RUNS_DIR, f"arm-{arm.upper()}", task_id, "_dry-run")
         os.makedirs(cwd, exist_ok=True)
@@ -253,6 +299,10 @@ def isolated_cwd(task_id: str, arm: str, dry_run: bool = False) -> str:
     os.makedirs(ISOLATED_ROOT, exist_ok=True)
     os.chmod(ISOLATED_ROOT, 0o755)
 
+    # **三条臂走的是这个函数，不是 prepare_cwd**（2026-12-02 实测）：
+    # 有独立 unix 用户时 _isolated_arm() 为真，根目录是 ISOLATED_ROOT。
+    # 守卫装错位置 = 永不触发的门。
+    guard_run_tree_clean(task_id, ISOLATED_ROOT)
     if dry_run:
         cwd = os.path.join(ISOLATED_ROOT, f"arm-{arm.upper()}", task_id, "_dry-run")
         os.makedirs(cwd, exist_ok=True)
