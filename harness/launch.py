@@ -1257,6 +1257,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_engine_deliverable(arm, cwd, record)
     enforce_deliverable_schema(arm, cwd, record)
     enforce_accuracy(arm, cwd, record)
+    enforce_progress(arm, cwd, record)
     enforce_trace(arm, cwd, record)
     enforce_deliverable_provenance(arm, cwd, record)
     enforce_cross_arm_contamination(arm, cwd, record)
@@ -1767,6 +1768,76 @@ def _engine_recheck(cwd: str, record: dict) -> dict:
     return record
 
 
+
+
+def enforce_progress(arm: str, cwd: str, record: dict) -> dict:
+    """任务声明了 `must_beat` 时，检查交付是否**真的超越目标**。
+
+    ## 为什么必须加（2026-12-03 实测）
+
+    轮 7 报「交付层 9/10」，但 10 个 rep 交付的**全是基线 impl-a 自己的数字**
+    （0.178–0.186 ms vs 基线 0.1824），**0/10 达成任务目标**。
+
+    根因：harness 的成功判据只有「有交付物 + 精度正确」。agent 找到最省力路径
+    ——跑一遍基线、把它的数交上来——就 `ok` 了。既然不用优化，分析工具自然没人用
+    （3 次真臂 `n_tool` 全 0，剥掉任务分析喂料后仍为 0）。
+
+    ## 判据
+
+    `definition.json` 里：
+    ```json
+    "must_beat": {"pub-2048": 0.1824, "pub-4096": 0.2880}
+    ```
+    交付的所有 shape 的 `median_ms` 都必须**严格低于**阈值；
+    否则 `status = "no_progress"`（**如实标记**，不是 invalid —— 格式和精度都没错，
+    只是没达成任务要求）。
+
+    ## 为什么不是 invalid
+
+    invalid 表示「交付物不可用」。`no_progress` 表示「交付物可用但没达标」。
+    两者在报告里必须分开统计，否则会掩盖「跑通了但没优化」这个最危险的状态。
+    """
+    import json
+    import os
+
+    task = record.get("task")
+    tdir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "tasks", str(task))
+    defn_path = os.path.join(tdir, "definition.json")
+    try:
+        defn = json.loads(open(defn_path, encoding="utf-8").read())
+    except (OSError, ValueError):
+        return record
+    must = defn.get("must_beat") or {}
+    if not isinstance(must, dict) or not must:
+        return record
+    paths = _bench_std_files(cwd)
+    if not paths:
+        return record
+    try:
+        doc = json.loads(open(paths[0], encoding="utf-8").read())
+    except (OSError, ValueError):
+        return record
+    got = {}
+    for sh in (doc.get("shapes") or []):
+        if isinstance(sh, dict) and sh.get("uuid"):
+            got[str(sh["uuid"])] = sh.get("median_ms")
+    detail, miss = {}, []
+    for uuid, limit in must.items():
+        cur = got.get(str(uuid))
+        try:
+            better = cur is not None and float(cur) < float(limit)
+        except (TypeError, ValueError):
+            better = False
+        detail[str(uuid)] = {"got": cur, "must_be_below": limit, "ok": better}
+        if not better:
+            miss.append(str(uuid))
+    record["progress"] = {"must_beat": must, "detail": detail, "ok": not miss}
+    if miss and str(record.get("status")) == "ok":
+        record["status"] = "no_progress"
+        record["note"] = ("交付未超越目标：%s（任务要求 must_beat 阈值，"
+                          "不是格式/精度问题）" % ", ".join(miss))
+    return record
 
 
 def enforce_accuracy(arm: str, cwd: str, record: dict) -> dict:

@@ -31,6 +31,10 @@ _COMMON_KEYS = {
     # C 臂闭环门槛：声明 true 的题，C 臂必须留下 <卡>/runs/loop/*.jsonl。
     # 只在"仓库里确实有语义相同的可跑卡"的题上声明（见 launch.enforce_loop_gate）。
     "requires_loop",
+    # 进度门槛：`{"<shape uuid>": <必须严格低于的 ms>}`。交付没超越 → status=no_progress。
+    # 为什么必须加（2026-12-03 实测）：没有它，「跑一遍基线、交它自己的数」就算完成，
+    # agent 从不优化，分析工具因此无人使用（3 次真臂 n_tool 全 0）。
+    "must_beat",
 }
 _JUDGMENT_KEYS = {
     "id", "kind", "family", "tier", "question", "expected_verdict",

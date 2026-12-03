@@ -91,5 +91,9 @@
     "min_l2_flush_mb": 16,
     "needs_gpu": true,
     "target_note": "必须低于 impl-a 才算进展：pub-2048 < 0.1824 ms"
+  },
+  "must_beat": {
+    "pub-2048": 0.1824,
+    "pub-4096": 0.288
   }
 }
