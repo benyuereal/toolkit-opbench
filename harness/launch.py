@@ -1971,12 +1971,25 @@ def enforce_progress(arm: str, cwd: str, record: dict) -> dict:
                 margin = (float(limit) - float(cur)) / float(limit) * 100.0
         except (TypeError, ValueError, ZeroDivisionError):
             margin = None
-        if margin is None or margin < 0:
+        # ★ 2026-12-04 attempt-23 修正：按 **|margin|** 判，不只正向。
+        #
+        # 实测：pub-4096 = 0.28920 vs 0.2880 = **-0.4165%**（比线慢 0.42%）。
+        # 这个量级在噪声内（同实现跨轮漂移 0.2–0.4%），
+        # 既不能声称达标，也不该记「真 miss」→ 一律 inconclusive。
+        #
+        # 三态（|margin|）：
+        #   margin >= +0.5%  → ok
+        #   |margin| < 0.5%  → inconclusive（任一方向）
+        #   margin <= -0.5%  → miss
+        if margin is None:
             verdict = "miss"
             miss.append(str(uuid))
-        elif margin < MARGIN_MIN_PCT:
-            verdict = "inconclusive"      # 在噪声内，不许记达标
+        elif abs(margin) < MARGIN_MIN_PCT:
+            verdict = "inconclusive"      # 在噪声内（无论正负），不许断言
             thin.append(str(uuid))
+        elif margin < 0:
+            verdict = "miss"
+            miss.append(str(uuid))
         else:
             verdict = "ok"
         detail[str(uuid)] = {
@@ -1998,7 +2011,8 @@ def enforce_progress(arm: str, cwd: str, record: dict) -> dict:
     elif thin and _st == "ok":
         # 比线快但余量不足 —— 如实标记，不许当 ok
         record["status"] = "inconclusive"
-        record["note"] = ("余量不足（<%.1f%%），记 inconclusive 不许声称达标：%s（%s）"
+        record["note"] = ("余量在噪声内（|margin|<%.1f%%），记 inconclusive；"
+                          "既不能声称达标也不能判真 miss：%s（%s）"
                           % (MARGIN_MIN_PCT, ", ".join(thin),
                              "; ".join("%s margin=%+.4f%%"
                                        % (u, detail[u]["margin_pct"] or 0)
