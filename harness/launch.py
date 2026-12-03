@@ -68,8 +68,39 @@ EFFORT = os.environ.get("OPBENCH_EFFORT", "")
 # 2026-12-02 实测：缺它时 C 臂 8 个会话 ~550 次工具调用里 Skill = 0 次，
 # 168 个 skill 全部不可达，agent 只能靠 Bash + find 全盘搜。
 # **这条是"skill 没注册"的根因**，不是 agent 不听话。
-ALLOWED_TOOLS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep", "TodoWrite",
-                 "Skill")
+#: claude 的工具白名单。**不在白名单里的工具会被静默过滤**（不报错、不提示）。
+#:
+#: ## 2026-12-03 的教训（MCP 工具 0 次调用的真因）
+#:
+#: 这一天把 17 个引擎工具注册成了 MCP server（`.mcp.json` 生成正确、
+#: `--mcp-config` 传参正确、claude 也正常加载），但**真臂里 MCP 工具被调用 0 次**。
+#:
+#: 排查结果：`--allowedTools` 只列了 7 个基础工具，MCP 工具不在名单里 →
+#: **被 Claude Code 静默过滤掉了**。诊断成本极高（所有环节看起来都对）。
+#:
+#: 修法：把 `mcp__<server>__*` 加进白名单。用通配符，避免每加一个 tool 就改这里。
+#: 对标 Pydantic AI：`agent.tools` 是**注册**而不是**过滤**，不存在"忘记加白名单"这类坑。
+ALLOWED_TOOLS = (
+    "Bash", "Read", "Write", "Edit", "Glob", "Grep", "TodoWrite", "Skill",
+    # ★ MCP 工具必须显式允许（否则静默过滤）
+    "mcp__ops-toolbox__*",
+    # ★★ 2026-12-03：**ToolSearch 必须允许** —— 这是 MCP 工具的唯一入口。
+    #
+    # claude 2.1.332 二进制里 `Vie()` 的默认返回值是 `"tst"`（tool search 模式）：
+    #     function Vie(){ ... return "tst"; }   // 默认
+    # 在 tst 模式下，MCP 工具的 **schema 不进上下文**，模型必须先调 `ToolSearch`
+    # 按关键词检索才会载入；「Calling a tool before its schema is loaded will fail.」
+    #
+    # 而本白名单此前没有 ToolSearch → 入口被锁 → 18 个 MCP 工具对模型永久不可见
+    # → 它只能用预置的 Bash。这解释了为什么改名/注入 CLAUDE.md 全部无效：
+    # 那些都写在「柜子外面」，它从没拿到开柜子的钥匙。
+    #
+    # 实测（同一 prompt，三个 ENABLE_TOOL_SEARCH 值）：input_tokens 都是 ~28k，
+    # 说明 schema 总量不变 —— 变的是「能不能按需载入」。
+    "ToolSearch",
+)
+_OLD_ALLOWED_TOOLS = ("Bash", "Read", "Write", "Edit", "Glob", "Grep",
+                      "TodoWrite", "Skill")
 # 默认**不设**美元上限（None）。实测 5.0 会在 33 分钟切断三臂，
 # 把 3600s 的时间预算架空。要设就显式传 --max-usd。
 DEFAULT_MAX_USD = None
@@ -499,6 +530,55 @@ def _tmp_leftovers(tmp_root: str = None, arm_users=None) -> list:
     return bad
 
 
+def guard_exclusive(arm: str) -> None:
+    """③ 起臂前硬检查：同一时刻只允许一臂跑，否则 rocprof 抓不到 dispatch。
+
+    ## 为什么（2026-12-03 实测，连续两轮）
+    attempt-19 / attempt-21 臂内 `kernel_trace` 都返回
+      rc=1 dispatches=0 kernels=0
+    而主机手跑同一命令是 dispatches=33 / kernels=8 / total=1480.5us（正常）。
+    根因：当时另一臂在跑（attempt-18 + attempt-19 并发），两臂抢同一批卡 →
+    rocprofv2 的 dispatch trace 抓不到东西。
+
+    这不是工具坏，是**测量窗口不干净**。所以起臂前必须确认没有别的臂在跑。
+
+    ## 判据
+    扫 `ps`：只要存在**别的** `opbench-node/bin/claude` 进程（不论哪个臂用户），
+    就拒绝起臂。`OPB_EXCLUSIVE=off` 可显式跳过（调试用，别在正式跑时用）。
+    """
+    import os as _os
+    import subprocess as _sub
+    if str(_os.environ.get("OPB_EXCLUSIVE") or "").lower() in ("off", "0", "false"):
+        return
+    try:
+        out = _sub.run(["ps", "-eo", "pid,user,args"], capture_output=True,
+                       text=True, timeout=15).stdout
+    except (OSError, _sub.SubprocessError):
+        return                      # 查不到就 fail-open，别因环境差异卡死
+    mine = _os.getpid()
+    others = []
+    for line in out.splitlines():
+        if "opbench-node/bin/claude" not in line:
+            continue
+        parts = line.split(None, 2)
+        if len(parts) < 3:
+            continue
+        pid, user = parts[0], parts[1]
+        if not pid.isdigit() or int(pid) == mine:
+            continue
+        # 自己的子进程（本臂刚起的）不算 —— 但本检查在启动前跑，理论没有
+        others.append((pid, user))
+    if others:
+        raise RuntimeError(
+            "\n".join([
+                "%s 臂起臂被拒：还有 %d 个 claude 进程在跑。" % (arm, len(others)),
+                "  原因：并发臂会抢卡，rocprof 抓不到 dispatch →",
+                "        kernel_trace 返回 rc=1 dispatches=0（2026-12-03 实测两轮）。",
+                "  占用进程：",
+            ] + ["    pid=%s user=%s" % (p, u) for p, u in others[:8]]
+              + ["  等它们退出后再起；或设 OPB_EXCLUSIVE=off 跳过（仅调试）。"]))
+
+
 def guard_tmp_clean(tmp_root: str = None, arm_users=None,
                     archive_dir: str = None) -> int:
     """扫 /tmp 顶层：臂用户留下的题目产物一律判污染，拒绝开跑。
@@ -681,7 +761,13 @@ def _populate_cwd(cwd: str, task_id: str = None):
 # A 臂的 cwd 必须搬到仓库之外：cwd 在仓库内时，agent 顺着 `..` 就能
 # 读到 expect.md（答案）、definition.json（含 expected_verdict）、
 # 以及 B/C 臂的产物。实测 opbench 用户对仓库全部可读。
-ISOLATED_ROOT = "/tmp/opbench-run"
+# 2026-12-03: 接到 paths.RUNS_ROOT（原来硬编码 /tmp/opbench-run,
+# 造成 paths.ROOT=/workspace/claude-session 但跑批写 /tmp -- 两棵树)
+try:
+    from harness.paths import RUNS_ROOT as _PATHS_RUNS_ROOT
+    ISOLATED_ROOT = os.environ.get("OPBENCH_ISOLATED_ROOT", _PATHS_RUNS_ROOT)
+except Exception:
+    ISOLATED_ROOT = os.environ.get("OPBENCH_ISOLATED_ROOT", "/tmp/opbench-run")
 
 
 
@@ -806,9 +892,39 @@ def select_attempt(base: str) -> str | None:
     return first if os.path.isdir(first) else None
 
 
+MCP_SERVER_REL = "scripts/mcp_toolbox_server.py"
+
+
+def _stage_mcp_config(cwd, skill_root):
+    """生成 cwd/.mcp.json 让 claude 通过 --mcp-config 加载 17 个引擎工具。
+
+    2026-12-03：真臂实测 agent 36 次工具调用里引擎工具 0 次使用 ——
+    因为它只读到文字描述，没有 tool schema。Claude Code 的等价物是 MCP。
+    """
+    import json
+    srv = os.path.join(skill_root, MCP_SERVER_REL)
+    if not os.path.isfile(srv):
+        return None
+    p = os.path.join(cwd, ".mcp.json")
+    try:
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"mcpServers": {"ops-toolbox": {
+                "command": "python3", "args": ["-I", srv], "env": {}}}}, f)
+    except OSError:
+        return None
+    # 2026-12-03: launch.py 以 root 跑, 但 claude 以臂用户跑 ->
+    # 644 root 的 .mcp.json 臂用户读不到, claude 报 EACCES 后直接退出
+    # (实测: status=error / wall=0.2s / "Failed to read file: EACCES")
+    try:
+        os.chmod(p, 0o644)
+    except OSError:
+        pass
+    return p
+
+
 def build_cmd(task_dir: str, budget_s: int, max_usd: float | None = DEFAULT_MAX_USD,
               plugin_dir: str | None = None, resume: str | None = None,
-              resume_prompt: str | None = None) -> list[str]:
+              resume_prompt: str | None = None, mcp_config=None) -> list[str]:
     """组命令。prompt 由 stdin 给，所以这里不含题面。
 
     模型与 effort 从 OPBENCH_* 环境变量取（见模块顶部），三臂一致。
@@ -831,6 +947,8 @@ def build_cmd(task_dir: str, budget_s: int, max_usd: float | None = DEFAULT_MAX_
         # 隔离边界由 Unix 权限保证（700 + 一臂一用户），不靠这个开关。
         "--dangerously-skip-permissions",
     ]
+    if mcp_config and os.path.isfile(mcp_config):
+        cmd += ["--mcp-config", mcp_config]
     # 美元上限只在显式给了正数时才传。**默认不设**：实测 --max-usd 5.0
     # 会在 33 分钟就把三臂全部切断（A $4.89 / C $5.01 / D $4.98），
     # 把 3600s 的时间预算架空，C 只差 0.01 美元就判 error —— 样本被
@@ -1131,6 +1249,8 @@ def run_one(task_id: str, arm: str, budget_s: int,
     # 有独立用户的臂（A）把 cwd 放到仓库之外，`..` 摸不到 expect.md。
     if _isolated_arm(arm):
         cwd = isolated_cwd(task_id, arm, dry_run=dry_run)
+    if not dry_run:
+        guard_exclusive(arm)
     else:
         cwd = prepare_cwd(task_id, arm, dry_run=dry_run)
     staged = list(mod.stage_files(cwd) or [])
@@ -1389,6 +1509,16 @@ def _execute(cwd: str, prompt: str, arm: str, budget_s: int,
     「无新交付物」而不是「无 tool_use」：模型可能先写一大段分析再动手，
     只看 tool_use 会误判。以磁盘事实为准。
     """
+
+    # 2026-12-03 MCP: 生成 .mcp.json，让 claude 拿到 17 个引擎工具的 tool schema。
+    # 真臂实测：只给文字提示时 36 次调用 0 次使用引擎工具（它自己写 probe.py）。
+    _mcp_cfg = None
+    try:
+        _mcp_cfg = _stage_mcp_config(cwd, os.path.join(cwd, "skill"))
+        if _mcp_cfg:
+            record["mcp_config"] = os.path.basename(_mcp_cfg)
+    except Exception:
+        _mcp_cfg = None
     started = time.monotonic()
     total_wall = 0.0
     last_status = "error"
@@ -1407,10 +1537,11 @@ def _execute(cwd: str, prompt: str, arm: str, budget_s: int,
         # （重发会让模型以为在开新任务，把已做的工作再做一遍）。
         if session_id:
             cmd = build_cmd(cwd, int(remain), max_usd, plugin_dir=plugin_dir,
-                            resume=session_id)
+                            resume=session_id, mcp_config=_mcp_cfg)
             this_prompt = CONTINUE_PROMPT
         else:
-            cmd = build_cmd(cwd, int(remain), max_usd, plugin_dir=plugin_dir)
+            cmd = build_cmd(cwd, int(remain), max_usd, plugin_dir=plugin_dir,
+                            mcp_config=_mcp_cfg)
             this_prompt = prompt
 
         status, rc, wall, session_id = _execute_once(
@@ -1822,21 +1953,56 @@ def enforce_progress(arm: str, cwd: str, record: dict) -> dict:
     for sh in (doc.get("shapes") or []):
         if isinstance(sh, dict) and sh.get("uuid"):
             got[str(sh["uuid"])] = sh.get("median_ms")
-    detail, miss = {}, []
+    # ★ 2026-12-03 业主判据：**margin < 0.5% 一律记 inconclusive**。
+    #
+    # 实测（attempt-21）：pub-4096 = 0.28783900，线 0.2880，margin 只有 +0.0559%。
+    # 同一实现跨轮漂移常 >0.1%，这种"达标"是噪声，不许写进结论当 ✅。
+    # 三态：
+    #   margin >= 0.5%   → ok        （真达标，可用于声称）
+    #   0 <= margin < .5%→ inconclusive（在噪声内，不许声称）
+    #   margin < 0       → miss      （没达标）
+    MARGIN_MIN_PCT = 0.5
+    detail, miss, thin = {}, [], []
     for uuid, limit in must.items():
         cur = got.get(str(uuid))
+        margin = None
         try:
-            better = cur is not None and float(cur) < float(limit)
-        except (TypeError, ValueError):
-            better = False
-        detail[str(uuid)] = {"got": cur, "must_be_below": limit, "ok": better}
-        if not better:
+            if cur is not None:
+                margin = (float(limit) - float(cur)) / float(limit) * 100.0
+        except (TypeError, ValueError, ZeroDivisionError):
+            margin = None
+        if margin is None or margin < 0:
+            verdict = "miss"
             miss.append(str(uuid))
-    record["progress"] = {"must_beat": must, "detail": detail, "ok": not miss}
-    if miss and str(record.get("status")) == "ok":
+        elif margin < MARGIN_MIN_PCT:
+            verdict = "inconclusive"      # 在噪声内，不许记达标
+            thin.append(str(uuid))
+        else:
+            verdict = "ok"
+        detail[str(uuid)] = {
+            "got": cur, "must_be_below": limit,
+            "margin_pct": round(margin, 4) if margin is not None else None,
+            "ok": verdict == "ok",        # 只有真达标才 True
+            "verdict": verdict,
+        }
+    record["progress"] = {
+        "must_beat": must, "detail": detail,
+        "ok": not miss and not thin,      # 有 thin 也不算全场达标
+        "margin_min_pct": MARGIN_MIN_PCT,
+    }
+    _st = str(record.get("status"))
+    if miss and _st == "ok":
         record["status"] = "no_progress"
         record["note"] = ("交付未超越目标：%s（任务要求 must_beat 阈值，"
                           "不是格式/精度问题）" % ", ".join(miss))
+    elif thin and _st == "ok":
+        # 比线快但余量不足 —— 如实标记，不许当 ok
+        record["status"] = "inconclusive"
+        record["note"] = ("余量不足（<%.1f%%），记 inconclusive 不许声称达标：%s（%s）"
+                          % (MARGIN_MIN_PCT, ", ".join(thin),
+                             "; ".join("%s margin=%+.4f%%"
+                                       % (u, detail[u]["margin_pct"] or 0)
+                                       for u in thin)))
     return record
 
 
