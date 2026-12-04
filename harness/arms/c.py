@@ -27,7 +27,12 @@ import subprocess
 ARM = "C"
 # 与 A 臂同样换用户：root 跑的话 expect.md / baselines 全都读得到，等于给答案。
 USER = "opb_c"
-SKILL_ROOT = "/workspace/toolkit_skills"
+# 2026-12-05：允许用环境变量指到**干净快照**（默认仍是共享工作区）。
+# 为什么需要：真臂是把 `skill` 软链到 SKILL_ROOT —— 默认指向共享仓库工作区，
+# 于是别人正在改的半成品会直接进臂（实测 attempt-8 因此继承了上一轮冠军实现，
+# 起点不干净，验收结论无效）。用 `OPBENCH_SKILL_ROOT=<git worktree>` 换源后，
+# 被测代码就固定成某个 commit，且 persist 写回也落在快照里、不污染共享工作区。
+SKILL_ROOT = os.environ.get("OPBENCH_SKILL_ROOT", "/workspace/toolkit_skills")
 # 副本放在 cwd 下的这个名字。CLAUDE.md 与 prompt 都引用它。
 LINK_NAME = "skill"
 PLUGIN_SUBDIR = os.path.join(LINK_NAME, "Plugins", "ops")
@@ -45,7 +50,7 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 
 **在写任何代码、跑任何实验、读任何引擎源码之前**，先调用：
 
-    Skill(skill="ops:op-optimize")
+    Skill(skill="ops:auto-iteration")
 
 它给出六步闭环的操作手册（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）。
 本题的卡另有自己的 skill：`Skill(skill="ops:op-moe-layer-l1")`（含实测起点与已知失效条件）。
@@ -95,6 +100,52 @@ L2 flush 在 event 对之外、末尾只同步一次）。
 | ④ 方向预算 | 同一方向证伪 2 次就封 |
 | ⑤ refuted 拒跑 | 已判死的候选不许重跑（除非 `--force` 并写清为什么）|
 | ⑥ allowed_actions | 动作类型受天花板约束 |
+
+## ★ 你有 18 个专用工具（MCP），直接用，别自己写脚本
+
+**这些是引擎侧已校准的工具，通过 MCP 协议直接调用**（不是 shell 命令）。
+
+**⚠️ 本表按优先级排序，越靠前越该先用。** 顺序就是权重 ——
+从上往下挑第一个顺手的，别跳着选。
+
+| 优先级 | 情境 | 调这个工具 |
+|---|---|---|
+| **1 ★★★** | **时间花在哪个 kernel 上**（逐 kernel 耗时占比）| `mcp__ops-toolbox__kernel_trace` |
+| **2 ★★★** | **为什么慢**（带宽/算力/延迟/寄存器）| `mcp__ops-toolbox__pmc_counters` |
+| **3 ★★** | **指令对不对**（反汇编确认你声称的指令真出现了）| `mcp__ops-toolbox__isa_probe` |
+| **4 ★★** | 指令级执行流（= AMD SQTT 等价物）| `mcp__ops-toolbox__att_trace` |
+| 5 | 查**已判死**的方法（别再试）| `mcp__ops-toolbox__method_options` |
+| 6 | 口径核对（event_batched vs isolated）| `mcp__ops-toolbox__measure_mode_help` |
+| 7 | 攻击面枚举（11 条预枚举 + SEALED 标记）| `mcp__ops-toolbox__explore_surfaces` |
+| 8 | 消融：哪个改动真有效 | `mcp__ops-toolbox__ablate_help` |
+| 9 | kernel 调用栈（谁调的它）| `mcp__ops-toolbox__kernel_stack` |
+| 10 | 卡体检 | `mcp__ops-toolbox__card_doctor` |
+| 11 | 不确定有哪些工具 | `mcp__ops-toolbox__toolbox_list` |
+| **末位** | ~~看引擎当前状态~~ **别用这个找瓶颈** | `mcp__ops-toolbox__engine_status` |
+
+> **关于 `engine_status`（末位，重要）**：它与 `loop.py status` **功能重叠**，
+> 只用于对齐 stage（我在第几步 / 下一步是什么），**不提供任何瓶颈信息**。
+> 想知道"为什么慢/时间花在哪"，用 **`kernel_trace`**（第 1）或 **`pmc_counters`**（第 2）。
+> 实测教训（attempt-16）：agent 调了 engine_status 拿到"下一步跑实验"就动手改，
+> 全程没看时间分布 —— 它猜「combine 是纯带宽」,实测只占 2.8%。
+
+## ⛔ 硬判据：自写 probe 产出的数**不可 claim**
+
+**若你打算用 Bash + python 自写 probe 脚本产数，先停。**
+
+**为什么**：PMC 计数器（`pmc_counters` 的 61 条）与 rocprofv2 trace（`kernel_trace`）
+是**引擎侧已校准的口径** —— 它们用 rocprofv2 的 dispatch trace / rocprofiler XML 定义，
+不是 Python 侧 event 计时。**自写脚本的数不可 claim**，只能当 `[diag]` 参考。
+
+真臂实测教训：agent 花了 20+ 分钟写 `/tmp/probe.py` 做逐 kernel 分解，
+而 `kernel_trace` 一条命令就能给出同样（且更准）的结果。
+
+**具体规则**：
+- 想看 kernel 耗时分布 → `kernel_trace`，**不要**自己 `torch.cuda.Event` 包一层
+- 想看 PMC 指标存不存在 → `pmc_counters`
+- 想看指令级执行流 → `att_trace`
+- 想看指令是否真编出来 → `isa_probe`
+- 以上四个覆盖不了的场景，才轮到你自写脚本（并标 `[diag]`）
 
 ## 分析瓶颈：先采 PMC，不要只扫参数
 
