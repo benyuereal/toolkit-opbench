@@ -1378,6 +1378,8 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_deliverable_schema(arm, cwd, record)
     enforce_accuracy(arm, cwd, record)
     enforce_progress(arm, cwd, record)
+    # 验收看性能目标：short ⇒ no_progress（与引擎 claim/Stop 同源判据）
+    enforce_perf_target(arm, cwd, record)
     enforce_trace(arm, cwd, record)
     enforce_deliverable_provenance(arm, cwd, record)
     enforce_cross_arm_contamination(arm, cwd, record)
@@ -1899,6 +1901,103 @@ def _engine_recheck(cwd: str, record: dict) -> dict:
     return record
 
 
+
+
+def _perf_engine(cwd: str):
+    """按路径加载 `<cwd>/skill/Plugins/ops/engine/perf_targets.py`（没有返回 None）。"""
+    import importlib.util
+    import os
+    p = os.path.join(cwd, "skill", "Plugins", "ops", "engine", "perf_targets.py")
+    if not os.path.isfile(p):
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("_launch_perf_targets", p)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _skill_card(cwd: str, record: dict):
+    """本轮交付对应的卡目录（优先交付物声明的卡，再兜底唯一有账本的卡）。"""
+    import json
+    import os
+    base = os.path.join(cwd, "skill", "Plugins", "ops", "skills")
+    if not os.path.isdir(base):
+        return None
+    name = None
+    bs = os.path.join(cwd, "results", "bench_std.json")
+    if os.path.isfile(bs):
+        try:
+            doc = json.loads(open(bs, encoding="utf-8").read())
+            name = ((doc.get("detail") or {}).get("card") or doc.get("card")
+                    or doc.get("task"))
+        except (OSError, ValueError):
+            name = None
+    if name:
+        cand = os.path.join(base, str(name))
+        if os.path.isdir(cand):
+            return cand
+    # 兜底：唯一带 runs/loop 的卡
+    used = []
+    try:
+        for d in sorted(os.listdir(base)):
+            p = os.path.join(base, d)
+            if not os.path.isdir(p):
+                continue
+            if os.path.isdir(os.path.join(p, "runs", "loop")) or \
+                    os.path.isdir(os.path.join(p, "runs", "receipts")):
+                used.append(p)
+    except OSError:
+        return None
+    return used[0] if len(used) == 1 else None
+
+
+def enforce_perf_target(arm: str, cwd: str, record: dict) -> dict:
+    """验收看**性能目标**：`short` ⇒ `no_progress`（不再 only must_beat）。
+
+    ## 为什么（2026-12-05 真臂 attempt-13 实测）
+
+    attempt-13：agent 已经在 `claim` 被性能门拦、Stop 被拦 3 次、做了 12 条实测，
+    最终交付 0.16304/0.26784 —— 但 roofline 目标（达成率 70%）仍是 short。
+    harness 只看 `must_beat` → 判 **ok**。于是「交付 = 跑赢基线」这个口径
+    在**验收层**又漏回来了：引擎里管得再严，最后一关放行就白管。
+
+    ## 判据（与 `engine/perf_targets.gate()` 同源，不另写一套）
+
+    - `blocked`（verdict=short）→ `status = "no_progress"`，note 写缺口；
+    - `met` / `ceiling` / `unknown`（缺数据）→ 不改 status（unknown 不放行成
+      「达标」，但也不惩罚缺数据的卡）；
+    - 加载失败/异常 → 不改（验收坏了不许把 agent 判待）。
+    """
+    import json
+    if str(record.get("status")) != "ok":
+        return record                       # 只纠「本已判 ok」的轮次
+    pt = _perf_engine(cwd)
+    card = _skill_card(cwd, record)
+    if pt is None or card is None:
+        return record
+    try:
+        blocked, why, ev = pt.gate(card)
+    except Exception:                                    # noqa: BLE001
+        return record
+    info = {
+        "verdict": (ev or {}).get("verdict"),
+        "short": (ev or {}).get("short") or [],
+        "unknown": (ev or {}).get("unknown") or [],
+        "note": (ev or {}).get("note"),
+        "card": __import__("os").path.basename(card),
+        "hardware": (ev or {}).get("hardware") or {},
+    }
+    record["perf_target"] = info
+    if blocked:
+        record["status"] = "no_progress"
+        _note = ("性能目标未达标（%s）：%s" % (
+            "；".join(str(x) for x in (info["short"] or [])) or "short", why or ""))
+        record["note"] = ("%s；%s" % (record.get("note"), _note)
+                          if record.get("note") else _note)
+    return record
 
 
 def enforce_progress(arm: str, cwd: str, record: dict) -> dict:
