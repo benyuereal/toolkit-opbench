@@ -44,7 +44,7 @@ flowchart TB
   end
 
   subgraph G5["运行产物"]
-    RUN["runs/ 或 /tmp/opbench-run/<br/>arm-X/[task]/attempt-N/<br/>meta.json · prompt.txt · 交付物"]
+    RUN["runs/ 或 <OPBENCH_ROOT>/runs/<br/>arm-X/[task]/attempt-N/<br/>meta.json · prompt.txt · 交付物"]
     REP["reports/<br/>report.md · report.json"]
   end
 
@@ -113,7 +113,7 @@ sequenceDiagram
   LP->>M: _write_attempt_meta() + _append_trace()
   LP-->>LA: 退出码（status==ok 时为 0，否则 1）
   LA-->>U: 各臂日志 /tmp/opb_[task]_[arm].log
-  U->>C: collect(runs, /tmp/opbench-run)
+  U->>C: collect(runs, <OPBENCH_ROOT>/runs)
   C->>M: 只读 attempt-1
   C-->>U: reports/report.md + report.json + Δ
 ```
@@ -195,7 +195,7 @@ toolkit-opbench/
 │                            （kernel 另有 check.py / expect.md；judgment 无 reference.py）
 ├── suites/*.yaml            运行子集：(task, arm, budget) 队列
 ├── baselines/<task>.json    T_b / T_sol 与测量条件存档
-├── runs/                    运行产物（gitignored；A/C/D 实际落在 /tmp/opbench-run/）
+├── runs/                    运行产物（gitignored；A/C/D 实际落在 <OPBENCH_ROOT>/runs/）
 ├── reports/                 汇总产物：report.md · report.json · multi-*.json
 ├── tests/                   单测（17 个 test_*.py，无需 GPU）
 ├── tools/                   报告与监控辅助脚本
