@@ -1179,7 +1179,10 @@ def assert_arms_comparable(task_id: str, budget_s: int, max_usd: float | None) -
     """
     problems = []
     for arm in ("A", "B", "C", "D"):
-        meta = _meta_of(arm, task_id)
+        # ★ 2026-12-05：以**最新一轮**的预算为准。原实现固定读 attempt-1：
+        #   成本切断后用例外加预算跑了一轮，下一轮又被 attempt-1 的旧预算挡住
+        #   （实测 attempt-21→22 之后立刻会撞）。A/B/D 通常只有 attempt-1，行为不变。
+        meta = _latest_meta(arm, task_id) or _meta_of(arm, task_id)
         if not meta:
             continue
         prev_budget = meta.get("budget_s")
