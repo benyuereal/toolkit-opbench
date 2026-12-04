@@ -1107,6 +1107,34 @@ def _meta_of(arm: str, task_id: str) -> dict | None:
     return None
 
 
+def _latest_meta(arm: str, task_id: str) -> dict | None:
+    """该臂该题**最新一轮**的 meta（按 attempt-N 的 N 最大；没有返回 None）。"""
+    import re as _re
+    best, best_n = None, -1
+    for root in _guard_roots():
+        base = os.path.join(root, f"arm-{arm}", task_id)
+        try:
+            names = os.listdir(base)
+        except OSError:
+            continue
+        for nm in names:
+            m = _re.match(r"^attempt-(\d+)$", nm)
+            if not m:
+                continue
+            p = os.path.join(base, nm, "meta.json")
+            if not os.path.isfile(p):
+                continue
+            try:
+                with open(p, encoding="utf-8") as f:
+                    d = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                continue
+            n = int(m.group(1))
+            if n > best_n:
+                best, best_n = d, n
+    return best
+
+
 def _ended_naturally(arm: str, task_id: str) -> bool | None:
     """该臂上一轮是自然结束，还是被预算/超时切断。
 
@@ -1160,6 +1188,11 @@ def assert_arms_comparable(task_id: str, budget_s: int, max_usd: float | None) -
                 f"arm-{arm} 用的是 budget={prev_budget}s，这次是 {budget_s}s"
             )
         prev_usd = meta.get("max_usd")
+        # ★ 2026-12-05：守卫原来只看 attempt-1；但「最新一轮被预算/成本切断」
+        #   的样本同样不完整，也应按例外允许换预算重跑（否则永远修不好它）。
+        _latest = _latest_meta(arm, task_id) or {}
+        if str(_latest.get("status") or "") in ("budget_exhausted", "timeout"):
+            continue
         natural = _ended_naturally(arm, task_id)
         if natural is None:
             # 无法判定 = 旧记录缺 _stdout.jsonl。不能当"自然结束"放行，
@@ -1601,6 +1634,31 @@ def _deliverable_sig(cwd: str) -> tuple:
     return tuple(sig)
 
 
+def _model_cost_usd(model_usage) -> float:
+    """`model_usage` → 累计美元（多模型求和；缺字段当 0，不猜）。"""
+    try:
+        return float(sum((v or {}).get("costUSD") or 0
+                         for v in (model_usage or {}).values()))
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+
+
+def _hit_cost_cap(record: dict, max_usd) -> bool:
+    """这一轮是不是**撞了美元上限**（CLI 以 exit!=0 结束且花费贴近上限）。
+
+    判据只认两个机器可核事实：`max_usd` 有值，且 `model_usage` 累计花费
+    ≥ 上限 × 0.98（CLI 会在略超上限时终止，实测 $6.037 / $6.00）。
+    """
+    if not max_usd:
+        return False
+    try:
+        cap = float(max_usd)
+    except (TypeError, ValueError):
+        return False
+    spent = _model_cost_usd(record.get("model_usage"))
+    return cap > 0 and spent >= cap * 0.98
+
+
 def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
                   max_usd: float, record: dict,
                   cmd: list[str],
@@ -1784,8 +1842,21 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
             return "ok", proc.returncode, wall, sess
         return "timeout", proc.returncode, wall, sess
     if proc.returncode != 0:
+        # ★ 2026-12-05：**成本上限切断**要和「agent 崩了」区分开。
+        # 实测 attempt-21：resume 轮撞 --max-budget-usd（$6.037）→ CLI exit 1、
+        # 无 result 事件 → 这里判 error → 整轮样本作废（其实交付物有效、
+        # 比冠军快 2%）。成本切断是**预算约束**，与 wall 超时同义，
+        # 应归 budget_exhausted：报告能分开统计，重跑也能换预算（见守卫例外）。
+        if _hit_cost_cap(record, max_usd):
+            record["terminal_reason"] = "budget_exhausted"
+            record["status_note"] = "cost_cap_in_round"
+            return "budget_exhausted", proc.returncode, wall, sess
         return "error", proc.returncode, wall, sess
     if parsed is None:
+        if _hit_cost_cap(record, max_usd):
+            record["terminal_reason"] = "budget_exhausted"
+            record["status_note"] = "cost_cap_in_round"
+            return "budget_exhausted", proc.returncode, wall, sess
         return "error", proc.returncode, wall, sess
 
     record["stop_reason"] = parsed.get("stop_reason")
