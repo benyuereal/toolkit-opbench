@@ -2,7 +2,7 @@
 """`isolation.reap_orphans` 的用例：只清场，不误伤。
 
 背景（2026-11-27）：三臂测试一天内作废 5 次，收摊时每次都能在
-/tmp/opbench-run 下捞到上一轮遗留的 agent 进程。driver 被杀时它们
+跑批树下捞到上一轮遗留的 agent 进程。driver 被杀时它们
 不会自己退出（`start_new_session=True` 的代价），于是两轮产物混写，
 而且不报错。所以开跑前必须清场——但不能把人在用的 claude 会话也杀掉。
 """
@@ -15,7 +15,7 @@ def test_finds_agent_under_run_root(monkeypatch):
     ps = (
         "  PID CMD\n"
         "  100 /opt/opbench-node/bin/claude -p --output-format json\n"
-        "  200 su - opb_a -c cd /tmp/opbench-run/arm-A/moe-gating-l1 && claude -p\n"
+        f"  200 su - opb_a -c cd {iso.ISOLATED_ROOT}/arm-A/moe-gating-l1 && claude -p\n"
         "  300 vim notes.md\n"
     )
     killed = []

@@ -40,10 +40,12 @@ def _arm_dir(runs_dir: str, arm: str) -> str:
     return os.path.join(runs_dir, f"arm-{arm}")
 
 
-# 隔离臂（有独立用户的，目前只有 A）的 cwd 在仓库外的 /tmp/opbench-run。
+# 隔离臂（有独立用户的，目前只有 A）的 cwd 在仓库外的跑批树下。
 # 汇总必须同时扫这两处，否则 A 臂的结果会静默消失——那会让 Δ 变成
 # 「C 减一个不存在的 A」，看起来像 C 大幅领先。
-ISOLATED_ROOT = "/tmp/opbench-run"
+from harness.paths import RUNS_ROOT as _RUNS_ROOT  # noqa: E402
+
+ISOLATED_ROOT = _RUNS_ROOT
 
 
 def _candidate_roots(runs_dir: str, isolated_root: str | None = None) -> list[str]:
@@ -319,7 +321,7 @@ def collect(runs_dir: str, isolated_root: str | None = None,
     """扫 runs/，返回 {tasks: [...], arms: [...], table: {(task,arm): row}, deltas}
 
     `isolated_root` 传给 `_candidate_roots`；测试传空串可只扫给定目录，
-    避免被本机 /tmp/opbench-run 的真实运行干扰。
+    避免被本机跑批树的真实运行干扰。
 
     `only_tasks` 限定要汇报的题集。**必须传**：runs/ 里累积了历史评测的
     单元（gemm 的 timeout、l5、judge 的失败），全扫进报告会污染 Δ——

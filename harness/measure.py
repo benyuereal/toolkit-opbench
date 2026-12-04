@@ -62,7 +62,7 @@ def resolve_spec(spec: str):
         /abs/path/to/file.py:func        —— 任意 .py 文件（agent 自研 kernel）
 
     为什么要有第二种：三臂把 kernel 写在各自的 cwd 里
-    （`/tmp/opbench-run/arm-X/<task>/attempt-N/scripts/xxx.py`），
+    （`<OPBENCH_ROOT>/runs/arm-X/<task>/attempt-N/scripts/xxx.py`），
     那些文件不在 sys.path 上，`importlib.import_module` 拿不到。
     没有这条路径，复测就只能靠手写临时脚本——实测已经发生过一次：
     我用 /tmp/verify_ad.py 单独测 A 和 D，脚本没进仓库，下次还得重写。

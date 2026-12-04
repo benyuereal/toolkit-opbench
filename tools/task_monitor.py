@@ -30,7 +30,12 @@ import time
 from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ISO_ROOT = "/tmp/opbench-run"
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from harness.paths import RUNS_ROOT  # noqa: E402
+
+ISO_ROOT = RUNS_ROOT
 ARM_USER = {"A": "opb_a", "C": "opb_c", "D": "opb_d"}
 SKILL_NS = {"A": None, "C": "ops:", "D": "skillhub:"}
 IDLE_ALERT_S = 900  # 15 分钟没有任何新工具调用就报 idle

@@ -20,13 +20,28 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from harness.paths import LEGACY_RUNS, RUNS_ROOT  # noqa: E402
+
 ARMS = ("A", "C", "D")
 
 
+def _runs_roots() -> tuple[str, ...]:
+    """新根优先；旧 /tmp 树只在迁移期还留着时才算候选。"""
+    roots = [RUNS_ROOT]
+    if os.path.isdir(LEGACY_RUNS):
+        roots.append(LEGACY_RUNS)
+    return tuple(roots)
+
+
 def attempt_dir(task: str, arm: str) -> str:
-    if arm == "A":
-        return os.path.join("/tmp/opbench-run", "arm-A", task, "attempt-1")
-    return os.path.join(ROOT, "runs", f"arm-{arm}", task, "attempt-1")
+    for root in _runs_roots():
+        d = os.path.join(root, f"arm-{arm}", task, "attempt-1")
+        if os.path.isdir(d):
+            return d
+    return os.path.join(RUNS_ROOT, f"arm-{arm}", task, "attempt-1")
 
 
 def baseline(task: str) -> dict | None:

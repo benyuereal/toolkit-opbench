@@ -3,11 +3,14 @@
 # 用法: run_arm.sh <ARM> <DEVICE>
 ARM=$1; DEV=$2
 cd /workspace/toolkit-opbench || exit 1
+# 跑批根：环境变量优先，默认独立盘（/tmp 是根盘，2026-12-03 满了 98%）
+OPB_ROOT="${OPBENCH_ROOT:-/workspace/claude-session}"
+RUNS_ROOT_DIR="${OPBENCH_ISOLATED_ROOT:-$OPB_ROOT/runs}"
 export OPBENCH_ENV=/workspace/opendesign-sk.env
 export OPBENCH_DEVICE=$DEV
 LOG="runs/par_${ARM}_$(date +%m%d_%H%M).log"
 say(){ echo "$*" >> "$LOG"; }
-stdpath(){ if [ "$ARM" = "A" ]; then echo "/tmp/opbench-run/arm-A/$1/attempt-1"; else echo "runs/arm-$ARM/$1/attempt-1"; fi; }
+stdpath(){ if [ "$ARM" = "A" ]; then echo "$RUNS_ROOT_DIR/arm-A/$1/attempt-1"; else echo "runs/arm-$ARM/$1/attempt-1"; fi; }
 say "##### ARM=$ARM DEV=$DEV START $(date) #####"
 for t in mla-sparse-l1 norm-fused-add-rmsnorm-l1 moe-gating-l1; do
   D=$(stdpath "$t")

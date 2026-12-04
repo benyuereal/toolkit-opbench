@@ -7,14 +7,14 @@
 
 所以现在是**一臂一用户**：
 
-    A → opb_a   /tmp/opbench-run/arm-A/...
-    C → opb_c   /tmp/opbench-run/arm-C/...
-    D → opb_d   /tmp/opbench-run/arm-D/...
+    A → opb_a   <OPBENCH_ROOT>/runs/arm-A/...
+    C → opb_c   <OPBENCH_ROOT>/runs/arm-C/...
+    D → opb_d   <OPBENCH_ROOT>/runs/arm-D/...
 
 每个 `arm-X` 根目录 `chown` 给该用户 + `chmod 700`，于是：
 
 * 别的臂（另一个 uid）进不来，看不到对方的 `report.md`、`scripts/`、日志；
-* 臂自己也**出不去**到仓库：cwd 在 `/tmp` 而不是仓库里，`..` 摸不到
+* 臂自己也**出不去**到仓库：cwd 在跑批树下而不是仓库里，`..` 摸不到
   `tasks/<id>/expect.md`；
 * 唯一的共享只读源（skill 目录）是**拷贝**进 cwd 的，不是软链——
   软链会让 agent 顺路径摸回源仓库，C 臂就变成了"能读全部 skill 源"。
@@ -47,7 +47,9 @@ import stat
 import subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ISOLATED_ROOT = "/tmp/opbench-run"
+from harness.paths import RUNS_ROOT as _RUNS_ROOT  # noqa: E402
+
+ISOLATED_ROOT = _RUNS_ROOT
 LEGACY_ROOT = os.path.join(ROOT, "runs")
 
 

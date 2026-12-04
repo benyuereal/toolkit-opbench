@@ -201,7 +201,7 @@ def _check_gpu_free(busy_before: list[float] | None = None):
         False,
         f"忙：卡 {busiest} HCU%={[round(pcts[i], 1) for i in busiest]}",
         "另一个会话（claude-work）可能在跑 bench。等它空下来再跑；"
-        "自己的 bench 段必须包在 `bench.hw.dcu.gpu_lock()`（flock /tmp/opbench-gpu.lock）里，"
+        "自己的 bench 段必须包在 `bench.hw.dcu.gpu_lock()`（flock <OPBENCH_LOCK_DIR>/opbench-gpu.lock）里，"
         "且开跑前再查一次 HCU%",
         level="fail",
     )

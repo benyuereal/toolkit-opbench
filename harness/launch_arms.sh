@@ -13,7 +13,8 @@
 #   - 每臂一张独立的卡（OPBENCH_DEVICE），否则并行会互相抢。
 set -euo pipefail
 
-TASK=""; ARMS="A,C,D"; BUDGET=1800; ENV_FILE="${OPBENCH_ENV:-/tmp/opbench.env}"
+OPB_ROOT="${OPBENCH_ROOT:-/workspace/claude-session}"
+TASK=""; ARMS="A,C,D"; BUDGET=1800; ENV_FILE="${OPBENCH_ENV:-$OPB_ROOT/opbench.env}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --task) TASK="$2"; shift 2 ;;

@@ -30,7 +30,7 @@
 
 纪律（脚本自身保证）：
   * 每批起跑前把 /tmp 顶层属主是 `opb_c` 的残留 **mv** 到
-    `/tmp/opbench-archive/<ts>-probe/opb_c/`（不 rm）；
+    `<OPBENCH_ROOT>/archive/<ts>-probe/opb_c/`（不 rm）；
   * 每批起跑前确认批内每个别名的跑批树为空（有残留就整树 mv 到归档区）；
   * transcript 在每批结束后立即快照（下一批起跑时 launch 的门会轮转 transcript）；
   * 起跑前用 launch 自己的三道门做自检（只读调用，不触发轮转）；
@@ -62,8 +62,12 @@ PROBE_OUT = os.path.join(RUNS_DIR, "behavioral")
 EVIDENCE_ROOT = os.path.join(PROBE_OUT, "_evidence")
 
 TMP = "/tmp"
-ISOLATED_ROOT = "/tmp/opbench-run"          # launch 的一臂一用户 cwd 根
-ARCHIVE_ROOT = "/tmp/opbench-archive"        # launch 自己的归档根（只加不删）
+from harness.paths import ARCHIVE_ROOT as _ARCHIVE_ROOT  # noqa: E402
+from harness.paths import LOCK_DIR as _LOCK_DIR  # noqa: E402
+from harness.paths import RUNS_ROOT as _RUNS_ROOT  # noqa: E402
+
+ISOLATED_ROOT = _RUNS_ROOT                   # launch 的一臂一用户 cwd 根
+ARCHIVE_ROOT = _ARCHIVE_ROOT                 # launch 自己的归档根（只加不删）
 ARM = "C"
 ARM_USER = "opb_c"
 HOME_DIR = "/home/opb_c"
@@ -339,7 +343,7 @@ def archive_alias_tree(alias: str, archive_dir: str, say):
         target = os.path.join(dst, f"{alias}-{n}")
         n += 1
     shutil.move(tree, target)
-    say(f"  残留跑批树 /tmp/opbench-run/arm-C/{alias} → {target}（整树 mv，不删）")
+    say(f"  残留跑批树 {ISOLATED_ROOT}/arm-C/{alias} → {target}（整树 mv，不删）")
     return target
 
 
@@ -481,7 +485,7 @@ def hcu_usage() -> dict:
 
 def _card_held(dev: int) -> bool:
     """该卡是否被别的 opbench 单元持锁（flock 探活；只读探测，不写 holder）。"""
-    path = f"/tmp/opbench-gpu-card{dev}.lock"
+    path = os.path.join(_LOCK_DIR, f"opbench-gpu-card{dev}.lock")
     try:
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
     except OSError:

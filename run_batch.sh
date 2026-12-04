@@ -1,12 +1,15 @@
 #!/bin/bash
 cd /workspace/toolkit-opbench || exit 1
+# 跑批根：环境变量优先，默认独立盘（/tmp 是根盘，2026-12-03 满了 98%）
+OPB_ROOT="${OPBENCH_ROOT:-/workspace/claude-session}"
+RUNS_ROOT_DIR="${OPBENCH_ISOLATED_ROOT:-$OPB_ROOT/runs}"
 export OPBENCH_ENV=/workspace/opendesign-sk.env
 MAXUSD=5.0
 LOG=runs/batch_$(date +%m%d_%H%M).log
 say(){ echo "$*" | tee -a "$LOG"; }
 has_attempt(){
   t=$1; a=$2
-  if [ "$a" = "A" ]; then d="/tmp/opbench-run/arm-A/$t/attempt-1"; else d="runs/arm-$a/$t/attempt-1"; fi
+  if [ "$a" = "A" ]; then d="$RUNS_ROOT_DIR/arm-A/$t/attempt-1"; else d="runs/arm-$a/$t/attempt-1"; fi
   [ -f "$d/meta.json" ]
 }
 run(){

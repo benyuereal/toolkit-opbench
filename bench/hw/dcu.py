@@ -22,7 +22,11 @@ import tempfile
 import time
 
 HY_SMI = "hy-smi"
-LOCK_PATH = "/tmp/opbench-gpu.lock"
+# 全局 GPU 锁：**跨会话共享**，默认仍在 /tmp（见 harness/paths.py 说明）。
+# 整机一起迁时用 OPBENCH_LOCK_DIR 指过去。
+LOCK_PATH = os.path.join(
+    (os.environ.get("OPBENCH_LOCK_DIR") or "/tmp").strip()
+    or "/tmp", "opbench-gpu.lock")
 BUSY_THRESHOLD = 20.0
 
 # 判"这张卡能不能派活"的显存门槛（GB）。

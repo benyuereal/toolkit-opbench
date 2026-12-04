@@ -23,7 +23,9 @@ import json
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ISOLATED_ROOT = "/tmp/opbench-run"
+from harness.paths import RUNS_ROOT as _RUNS_ROOT  # noqa: E402
+
+ISOLATED_ROOT = _RUNS_ROOT
 
 # 这些文件名说明 agent 碰过"别处"的东西（跨臂偷看/读答案的痕迹）
 LEAK_MARKERS = ("expect.md", "reference.py", "definition.json", "baselines/")

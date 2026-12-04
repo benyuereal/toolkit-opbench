@@ -10,7 +10,8 @@
 # 快照属主必须是 opb_c：agent 要往里写 .artifacts / runs。
 set -e
 SRC=${1:-/workspace/tookit-skills}
-DST=${2:-/tmp/opbench-skill}
+OPB_ROOT="${OPBENCH_ROOT:-/workspace/claude-session}"
+DST=${2:-$OPB_ROOT/skill-cache}
 CLAUDE=${CLAUDE_BIN:-/opt/opbench-node/bin/claude}
 
 rsync -a --exclude '.git' --exclude '.artifacts' --exclude '__pycache__' \

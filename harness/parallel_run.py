@@ -38,6 +38,8 @@ import threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+from harness.paths import RUNS_ROOT as _RUNS_ROOT  # noqa: E402
+
 
 def available_cards(threshold: float = 20.0) -> list[int]:
     from bench.hw import dcu
@@ -123,7 +125,8 @@ def main(argv=None) -> int:
 def _print_status(units):
     print("\n=== 各单元最终状态 ===")
     best = {}
-    for f in glob.glob("/tmp/opbench-run/arm-*/*/attempt-*/meta.json") + \
+    for f in glob.glob(os.path.join(
+                 _RUNS_ROOT, "arm-*/*/attempt-*/meta.json")) + \
              glob.glob(os.path.join(ROOT, "runs/arm-*/*/attempt-*/meta.json")):
         try:
             d = json.load(open(f, encoding="utf-8"))

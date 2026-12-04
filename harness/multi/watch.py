@@ -34,7 +34,9 @@ import subprocess
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ISOLATED_ROOT = "/tmp/opbench-run"
+from harness.paths import RUNS_ROOT as _RUNS_ROOT  # noqa: E402
+
+ISOLATED_ROOT = _RUNS_ROOT
 
 
 def _slug(cwd: str) -> str:
