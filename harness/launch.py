@@ -1378,6 +1378,8 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_deliverable_schema(arm, cwd, record)
     enforce_accuracy(arm, cwd, record)
     enforce_progress(arm, cwd, record)
+    # 先查「跑错卡」（它比性能更高优先：错卡的数没有意义）
+    enforce_target_card(arm, cwd, record)
     # 验收看性能目标：short ⇒ no_progress（与引擎 claim/Stop 同源判据）
     enforce_perf_target(arm, cwd, record)
     enforce_trace(arm, cwd, record)
@@ -1952,6 +1954,62 @@ def _skill_card(cwd: str, record: dict):
     except OSError:
         return None
     return used[0] if len(used) == 1 else None
+
+
+def _task_target_card(task: str):
+    """题面（`tasks/<task>/task.md`）指定的目标卡；解析不到返回 None。
+
+    约定：题面正文里写 `<repo>/Plugins/ops/skills/<card>/...` 作为「本机已有实现」入口。
+    """
+    import os
+    import re
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "tasks", str(task), "task.md")
+    try:
+        txt = open(p, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return None
+    m = re.search(r"Plugins/ops/skills/(op-[A-Za-z0-9._-]+)", txt)
+    return m.group(1) if m else None
+
+
+def enforce_target_card(arm: str, cwd: str, record: dict) -> dict:
+    """交付必须落在**题面指定的卡**上；跑错卡 → `invalid:wrong_card`。
+
+    ## 为什么（真臂 attempt-14 实测，2026-12-05）
+
+    题面 `task.md` 明确指向 `Plugins/ops/skills/op-moe-layer-l1`，但 agent 自己
+    挑中了同前缀的 `op-moe-layer-l1-opt-nofeed`（那是对照卡），并在它上面
+    改 candidates/写实现/跑实验 —— 跑了 25 分钟也不会是本题成绩。
+    引擎侧只能"提醒"（它不知道题面）；**验收必须判无效**，否则错误卡的产出
+    会被当成结果进统计。
+
+    判据：交付物声明的卡（`bench_std.detail.card`）必须 == 题面卡；
+    解析不到题面卡（题面没写）→ 不判（保持向后兼容）。
+    """
+    import json
+    import os
+    target = _task_target_card(str(record.get("task") or ""))
+    if not target:
+        return record
+    bs = os.path.join(cwd, "results", "bench_std.json")
+    card = None
+    try:
+        if os.path.isfile(bs):
+            doc = json.loads(open(bs, encoding="utf-8").read())
+            card = ((doc.get("detail") or {}).get("card") or doc.get("card"))
+    except (OSError, ValueError):
+        card = None
+    if not card:
+        return record                       # 没交付物由其它门处理
+    if str(card) == str(target):
+        return record
+    record["status"] = "invalid:wrong_card"
+    record["note"] = ("交付卡 %r ≠ 题面卡 %r（题面写在 task.md 的 "
+                      "Plugins/ops/skills/%s）—— 跑错卡的实验不算本题成绩"
+                      % (card, target, target))
+    record["wrong_card"] = {"got": str(card), "expected": str(target)}
+    return record
 
 
 def enforce_perf_target(arm: str, cwd: str, record: dict) -> dict:
