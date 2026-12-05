@@ -92,11 +92,21 @@ def test_impl_broken_record_not_counted(tmp_path):
     assert out["status"] == "invalid:hip_missing", out
 
 
-def test_ledger_record_ok(tmp_path):
+def test_fast_ledger_record_ok(tmp_path):
     cwd = _mk(tmp_path, ledger=[{"tag": "impl-hip-native",
-                                 "decision": "REJECTED_NO_GAIN"}])
+                                 "decision": "REJECTED_NO_GAIN",
+                                 "cand_ms": 0.20, "base_ms": 0.16}])
     rec = {"status": "no_progress"}
     assert H.enforce_hip_delivery("C", str(cwd), rec)["status"] == "no_progress"
+
+
+def test_slow_ledger_record_invalid(tmp_path):
+    cwd = _mk(tmp_path, ledger=[{"tag": "impl-hip-native",
+                                 "decision": "REJECTED_NO_GAIN",
+                                 "cand_ms": 19.55, "base_ms": 0.1576}])
+    rec = {"status": "no_progress"}
+    out = H.enforce_hip_delivery("C", str(cwd), rec)
+    assert out["status"] == "invalid:hip_missing", out
 
 
 def test_not_required_ok(tmp_path):

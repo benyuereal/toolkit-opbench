@@ -2141,7 +2141,14 @@ def _hip_artifact_missing(card_dir) -> bool:
                 except ValueError:
                     continue
                 _dec = str(r.get("decision") or "")
-                if _dec not in ("", "ERROR") and "BROKEN" not in _dec:
+                if _dec in ("", "ERROR") or "BROKEN" in _dec:
+                    continue
+                try:
+                    _c = float(r.get("cand_ms")); _b = float(r.get("base_ms"))
+                except (TypeError, ValueError):
+                    continue
+                # 性能门槛：<=1.5x base 才算 HIP 交付（朴素 124x 版不算）
+                if _b > 0 and _c / _b <= 1.5:
                     delivered = True
     except OSError:
         pass
