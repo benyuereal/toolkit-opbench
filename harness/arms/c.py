@@ -67,6 +67,12 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 docs/judgment 或引擎源码** —— 那些内容简报已汇总。只有命令失败时再展开查文档。
 实测（attempt-37）：不这样做时前 5 分钟 60 次工具调用、0 条记录。
 
+## 硬规则：**不要用 `2>/dev/null` 掩盖错误**
+
+`ls/cat/grep ... 2>/dev/null` 会把「路径不存在」「权限不足」一起吞掉 ——
+真臂 attempt-39/40 实测：agent 因此误判「参考工程不存在」而放弃唯一可行路线。
+出错先看错误信息；确认是环境问题就写进报告/停手，不要静默跳过。
+
 ## 口径：本卡用 `event_batched`（已在卡的 bench_args 里）
 
 `event_batched` 与 opbench/harness 完全同协议（每轮一个 event 对、循环内不同步、

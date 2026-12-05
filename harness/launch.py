@@ -1419,6 +1419,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
     # 验收看性能目标：short ⇒ no_progress（与引擎 claim/Stop 同源判据）
     enforce_perf_target(arm, cwd, record)
     enforce_hip_delivery(arm, cwd, record)
+    _fix_artifact_perms(cwd)
     _annotate_stop_gate(cwd, record)
     enforce_trace(arm, cwd, record)
     enforce_deliverable_provenance(arm, cwd, record)
@@ -2205,6 +2206,43 @@ def enforce_hip_delivery(arm: str, cwd: str, record: dict) -> dict:
         "无 impl-hip-native 有效记录）。交付 = 改 HIP 源/换库适配器/CUDA→HIP 移植，"
         "或先跑出 impl-hip-native 记录")
     return record
+
+
+def _fix_artifact_perms(cwd: str) -> None:
+    """把 attempt 根下由 harness 生成的文件改成 opb_c 可读。
+
+    真臂实测（attempt-40）：agent `cat _stderr.log` 得到 Permission denied ——
+    harness（root）创建的日志是 600，而 agent 以 opb_c 运行，读不到自己的日志，
+    又没有权限信息可查（等于诊断线索被切断）。这里只放宽 attempt 根的非 skill
+    产物（日志/报告/结果），不动 skill 内部（那是 opb_c 自己的）。
+    """
+    import os
+    root = str(cwd)
+    try:
+        for name in os.listdir(root):
+            path = os.path.join(root, name)
+            if name == "skill" or os.path.islink(path):
+                continue
+            try:
+                if os.path.isfile(path):
+                    os.chmod(path, 0o644)
+                elif os.path.isdir(path):
+                    os.chmod(path, 0o755)
+                    for dirpath, dirnames, filenames in os.walk(path):
+                        for d in dirnames:
+                            try:
+                                os.chmod(os.path.join(dirpath, d), 0o755)
+                            except OSError:
+                                pass
+                        for f in filenames:
+                            try:
+                                os.chmod(os.path.join(dirpath, f), 0o644)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+    except OSError:
+        pass
 
 
 def _annotate_stop_gate(cwd: str, record: dict) -> dict:
