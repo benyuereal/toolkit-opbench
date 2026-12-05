@@ -1418,6 +1418,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_target_card(arm, cwd, record)
     # 验收看性能目标：short ⇒ no_progress（与引擎 claim/Stop 同源判据）
     enforce_perf_target(arm, cwd, record)
+    enforce_hip_delivery(arm, cwd, record)
     enforce_trace(arm, cwd, record)
     enforce_deliverable_provenance(arm, cwd, record)
     enforce_cross_arm_contamination(arm, cwd, record)
@@ -2083,6 +2084,118 @@ def enforce_target_card(arm: str, cwd: str, record: dict) -> dict:
                       "Plugins/ops/skills/%s）—— 跑错卡的实验不算本题成绩"
                       % (card, target, target))
     record["wrong_card"] = {"got": str(card), "expected": str(target)}
+    return record
+
+
+def _hip_artifact_missing(card_dir) -> bool:
+    """卡里是否有**真 HIP 产物**（骨架不算）。与 ops_stop 的判据同源。
+
+    真臂 attempt-26/30/32/33/34/35：agent 读 HIP 文档、跑基线，但
+    `kernels/moe_ops.cpp` 一直 TODO 骨架、lightop 适配器一直 NotImplemented
+    —— 没有一次真写 HIP。语言门拦不住「什么都不做」；验收层必须判 invalid。
+    """
+    import json as _json
+    import os
+    card = str(card_dir)
+    # 骨架标记还在 → 没交付
+    stubs = [(os.path.join(card, "kernels", "moe_ops.cpp"), "TODO(agent)"),
+             (os.path.join(card, "baselines", "impl_p0_lightop_moe_chain.py"),
+              "raise NotImplementedError")]
+    stubs_hit = 0
+    delivered = False
+    for path, marker in stubs:
+        try:
+            text = open(path, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        if marker in text:
+            stubs_hit += 1
+        else:
+            delivered = True
+    # 新实现的 HIP 源（.hip/.cpp 没 TODO 且有 hip 标记）
+    try:
+        kdir = os.path.join(card, "kernels")
+        for nm in os.listdir(kdir):
+            if not nm.endswith((".hip", ".cpp")):
+                continue
+            try:
+                text = open(os.path.join(kdir, nm), encoding="utf-8",
+                            errors="replace").read()
+            except OSError:
+                continue
+            if "TODO(agent)" not in text and ("hip_" in text or "__global__" in text):
+                delivered = True
+    except OSError:
+        pass
+    # 有效账本记录（非 ERROR）
+    try:
+        ldir = os.path.join(card, "runs", "loop")
+        for nm in os.listdir(ldir):
+            if not nm.endswith(".jsonl"):
+                continue
+            for ln in open(os.path.join(ldir, nm), encoding="utf-8",
+                           errors="replace").read().splitlines():
+                if '"impl-hip-native"' not in ln:
+                    continue
+                try:
+                    r = _json.loads(ln)
+                except ValueError:
+                    continue
+                if str(r.get("decision") or "") not in ("", "ERROR"):
+                    delivered = True
+    except OSError:
+        pass
+    return bool(stubs_hit) and not delivered
+
+
+def _escalation_engine(cwd: str):
+    """加载臂内 escalation（拿 required_language 的唯一真源）。"""
+    import importlib.util
+    import os
+    for rel in (("skill", "Plugins", "ops", "engine", "escalation.py"),
+                ("Plugins", "ops", "engine", "escalation.py")):
+        p = os.path.join(cwd, *rel)
+        if os.path.isfile(p):
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "_harness_hip_esc", p)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+            except Exception:                            # noqa: BLE001
+                return None
+    return None
+
+
+def enforce_hip_delivery(arm: str, cwd: str, record: dict) -> dict:
+    """强制 HIP：`required_language == 'hip'` 的轮次必须交付真 HIP 产物。
+
+    与 `ops_stop` 的 Stop 闸同判据（双边强制：agent 中途收工被拦、
+    收尾也会被判 invalid，不能靠「什么都不做」混过去）。
+    """
+    if str(record.get("status")) not in ("ok", "no_progress"):
+        return record
+    card = _skill_card(cwd, record)
+    if card is None:
+        return record
+    esc = _escalation_engine(cwd)
+    if esc is None:
+        return record
+    try:
+        rep = esc.escalation_report(card) or {}
+    except Exception:                                    # noqa: BLE001
+        return record
+    if str(rep.get("required_language") or "") != "hip":
+        return record
+    if not _hip_artifact_missing(card):
+        return record
+    record["status"] = "invalid:hip_missing"
+    record["hip_required"] = True
+    record["note"] = (
+        "强制 HIP：本轮 escalation 要求 language=hip，但没有任何真 HIP 产物"
+        "（kernels/moe_ops.cpp 仍是 TODO 骨架；lightop 适配器仍未实现；"
+        "无 impl-hip-native 有效记录）。交付 = 改 HIP 源/换库适配器/CUDA→HIP 移植，"
+        "或先跑出 impl-hip-native 记录")
     return record
 
 
