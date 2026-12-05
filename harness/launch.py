@@ -1421,6 +1421,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
     enforce_hip_delivery(arm, cwd, record)
     _fix_artifact_perms(cwd)
     _annotate_stop_gate(cwd, record)
+    _normalize_ok_by_evidence(cwd, record)
     enforce_trace(arm, cwd, record)
     enforce_deliverable_provenance(arm, cwd, record)
     enforce_cross_arm_contamination(arm, cwd, record)
@@ -2244,6 +2245,40 @@ def _fix_artifact_perms(cwd: str) -> None:
                 pass
     except OSError:
         pass
+
+
+def _normalize_ok_by_evidence(cwd: str, record: dict) -> dict:
+    """`status=ok` 只代表 agent 进程正常退出；没有账本/交付物就不能算 ok。
+
+    真臂 attempt-51 实测：42 次调用、6 次 run 全被门拦、0 条记录、无 bench_std，
+    但 exit=0 → meta status=ok，污染统计（看起来像"完成了"）。这里按证据纠正：
+      · 无 loops 记录且无 results/bench_std.json → no_progress（空转）
+      · 有 records 但无 bench_std → no_progress（没交付）
+    """
+    import glob as _glob
+    import json as _json
+    import os
+    if str(record.get("status") or "") != "ok":
+        return record
+    recs = 0
+    for f in _glob.glob(os.path.join(cwd, "skill", ".artifacts", "*", "*",
+                                     "runs", "loop", "*.jsonl")):
+        try:
+            for ln in open(f, encoding="utf-8", errors="replace"):
+                if ln.strip() and "cand_ms" in ln:
+                    recs += 1
+        except OSError:
+            continue
+    bench = os.path.join(cwd, "results", "bench_std.json")
+    if recs == 0 and not os.path.isfile(bench):
+        record["status"] = "no_progress"
+        record["note"] = ((str(record.get("note") or "") +
+                           "；无账本记录且无交付物 → ok 不成立（空转）").strip("；"))
+    elif recs > 0 and not os.path.isfile(bench):
+        record["status"] = "no_progress"
+        record["note"] = ((str(record.get("note") or "") +
+                           "；有记录但没有 results/bench_std.json（未交付）").strip("；"))
+    return record
 
 
 def _annotate_stop_gate(cwd: str, record: dict) -> dict:
