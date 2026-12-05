@@ -1552,6 +1552,7 @@ def _execute(cwd: str, prompt: str, arm: str, budget_s: int,
     「无新交付物」而不是「无 tool_use」：模型可能先写一大段分析再动手，
     只看 tool_use 会误判。以磁盘事实为准。
     """
+    _fix_artifact_perms(cwd)  # 启动即放宽 attempt 产物权限（agent 能读自己的日志）
 
     # 2026-12-03 MCP: 生成 .mcp.json，让 claude 拿到 17 个引擎工具的 tool schema。
     # 真臂实测：只给文字提示时 36 次调用 0 次使用引擎工具（它自己写 probe.py）。
