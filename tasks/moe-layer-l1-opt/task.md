@@ -87,12 +87,17 @@ python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> run <tag> \
 - 两档都要有；
 - 计时协议：每档 50 次、10 次预热、32 MiB L2 flush 在 event 对**外**、末尾只同步一次。
 
-## 允许用什么
+## 允许用什么 / 语言策略
 
 - 本机已安装的任何库（aiter / lightop / torch / triton / tilelang …）；
-- 自写 kernel（HIP / Triton / TileLang 均可），也可以做融合 / grouped GEMM / 换算法；
+- 自写 kernel、融合 / grouped GEMM / 换算法都可以；
+- **语言/实现形态以引擎策略为准**（不要绕过语言门）：本卡 `strategy=hip-rewrite`
+  （baseline 是 Triton、util<0.7 → 结构性天花板），卡声明 `force_language: hip`，
+  所以本轮引擎要求 `language: hip` —— 要在 Triton 里继续调参会被语言门拒；
+  其它卡若 strategy=vendor/native，则按对应策略（调库/原实现调优），不强制换语言；
 - **可以**改 impl-a 的任意部分，包括把它整体换掉；
-- **不允许**改语义（不许跳专家、不许只算部分 token、不许跳过第二个 top-k）。
+- **不允许**改语义（不许跳专家、不许只算部分 token、不许跳过第二个 top-k）；
+- 判分只认「超过账本 champion」，重测 champion（即使换弱 base）不算进展。
 
 ## 怎么算完成
 
