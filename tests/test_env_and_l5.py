@@ -29,21 +29,21 @@ class TestEnvRStrip(unittest.TestCase):
             os.unlink(path)
 
     def test_trailing_slash_stripped(self):
-        env = self._load_from("ANTHROPIC_BASE_URL=http://10.20.100.15:4001/\n")
-        self.assertFalse(env["ANTHROPIC_BASE_URL"].endswith("/"))
-        self.assertEqual(env["ANTHROPIC_BASE_URL"], "http://10.20.100.15:4001")
-
-    def test_multiple_slashes_stripped(self):
-        env = self._load_from("ANTHROPIC_BASE_URL=http://h:1//\n")
-        self.assertFalse(env["ANTHROPIC_BASE_URL"].endswith("/"))
-
-    def test_non_url_key_untouched(self):
-        env = self._load_from("ANTHROPIC_AUTH_TOKEN=abc/\n")
-        self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "abc/")
-
-    def test_export_prefix_and_quotes(self):
-        env = self._load_from('export ANTHROPIC_BASE_URL="http://h:1/"\n')
-        self.assertEqual(env["ANTHROPIC_BASE_URL"], "http://h:1")
+        # 2026-12-06 合并：同一条 rstrip 规则的 4 个输入收进表。
+        cases = [
+            ("trailing_slash", "ANTHROPIC_BASE_URL=http://10.20.100.15:4001/\n",
+             "ANTHROPIC_BASE_URL", "http://10.20.100.15:4001"),
+            ("multiple_slashes", "ANTHROPIC_BASE_URL=http://h:1//\n",
+             "ANTHROPIC_BASE_URL", "http://h:1"),
+            ("non_url_key_untouched", "ANTHROPIC_AUTH_TOKEN=abc/\n",
+             "ANTHROPIC_AUTH_TOKEN", "abc/"),
+            ("export_prefix_and_quotes", 'export ANTHROPIC_BASE_URL="http://h:1/"\n',
+             "ANTHROPIC_BASE_URL", "http://h:1"),
+        ]
+        for name, content, key, want in cases:
+            with self.subTest(case=name):
+                env = self._load_from(content)
+                self.assertEqual(env[key], want)
 
 
 class TestL5JudgmentLoads(unittest.TestCase):

@@ -390,10 +390,6 @@ class TestReport(unittest.TestCase):
         self.assertIn("有提升", v)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestResumeLogic(unittest.TestCase):
     """claude -p 是单轮语义：说完不带 tool_use 的话就退出。
 

@@ -21,42 +21,29 @@ def _has_gpu():
         return False
 
 
-class TestMedian(unittest.TestCase):
-    def test_odd(self):
-        self.assertEqual(stats.median([3, 1, 2]), 2)
+class TestStatsBasics(unittest.TestCase):
+    """median / mad / cv 的统计表驱动用例（2026-12-06 合并 9 → 3）。"""
 
-    def test_even(self):
-        self.assertEqual(stats.median([1, 2, 3, 4]), 2.5)
-
-    def test_empty_raises(self):
+    def test_median(self):
+        cases = [("odd", [3, 1, 2], 2), ("even", [1, 2, 3, 4], 2.5),
+                 ("single", [7.5], 7.5)]
+        for name, vals, want in cases:
+            with self.subTest(case=name):
+                self.assertEqual(stats.median(vals), want)
         with self.assertRaises(ValueError):
             stats.median([])
 
-    def test_single(self):
-        self.assertEqual(stats.median([7.5]), 7.5)
-
-
-class TestMad(unittest.TestCase):
-    def test_robust_to_outlier(self):
-        """MAD 不该被一个离群点拖走——标准差会被。"""
+    def test_mad(self):
+        # MAD 不该被一个离群点拖走 —— 标准差会被。
         base = [10, 11, 12, 13, 14]
-        with_outlier = base + [1000]
-        self.assertLess(stats.mad(with_outlier), 3.0)
-
-    def test_zero_spread(self):
+        self.assertLess(stats.mad(base + [1000]), 3.0)
         self.assertEqual(stats.mad([5, 5, 5]), 0)
-
-    def test_empty_raises(self):
         with self.assertRaises(ValueError):
             stats.mad([])
 
-
-class TestCv(unittest.TestCase):
-    def test_stable(self):
+    def test_cv(self):
         self.assertEqual(stats.cv([10, 10, 10]), 0.0)
-
-    def test_zero_median_is_inf(self):
-        """median 为 0 是"量不出来"，不能报成"很稳"。"""
+        # median 为 0 是"量不出来"，不能报成"很稳"。
         self.assertEqual(stats.cv([0, 0, 0]), float("inf"))
 
 
@@ -76,57 +63,43 @@ class TestSignificant(unittest.TestCase):
 
 
 class TestGeomean(unittest.TestCase):
-    def test_two(self):
+    def test_geomean_cases(self):
+        """几何平均：两值、抗单点尖峰、非法输入（2026-12-06 合并 4 → 1）。"""
         self.assertAlmostEqual(stats.geomean([2, 8]), 4.0)
-
-    def test_resists_single_spike(self):
-        """算术平均 5.5，几何平均 4.0——后者不给"挑好看的形状"留下收益。"""
+        # 算术平均 5.5，几何平均 4.0 —— 后者不给"挑好看的形状"留下收益。
         g = stats.geomean([1, 10])
         self.assertAlmostEqual(g, math.sqrt(10))
         self.assertLess(g, (1 + 10) / 2)
-
-    def test_rejects_zero_and_negative(self):
-        for bad in ([1, 0], [1, -2]):
-            with self.assertRaises(ValueError):
-                stats.geomean(bad)
-
-    def test_empty_raises(self):
-        with self.assertRaises(ValueError):
-            stats.geomean([])
+        for bad in ([1, 0], [1, -2], []):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    stats.geomean(bad)
 
 
 class TestOverlap(unittest.TestCase):
-    def test_perfect_overlap_of_smaller_side(self):
-        """10ms 与 2ms 完全重叠：总耗时 10，重叠度 100%。"""
-        self.assertAlmostEqual(stats.overlap_ratio(12, 10, 10, 2), 1.0)
-
-    def test_denominator_is_min_not_max(self):
-        """用 max 做分母只会算出 20%，那个读法是错的。"""
-        r = stats.overlap_ratio(12, 10, 10, 2)
-        self.assertNotAlmostEqual(r, (12 - 10) / 10)
-
-    def test_no_overlap(self):
-        self.assertAlmostEqual(stats.overlap_ratio(12, 12, 10, 2), 0.0)
-
-    def test_negative_overlap(self):
-        """并行比串行还慢是可能的（争用），如实给负数。"""
+    def test_overlap_values(self):
+        cases = [
+            # 10ms 与 2ms 完全重叠：总耗时 10，重叠度 100%。
+            ("perfect_smaller_side", (12, 10, 10, 2), 1.0),
+            ("no_overlap", (12, 12, 10, 2), 0.0),
+            ("equal_sides", (8, 4, 4, 4), 1.0),
+        ]
+        for name, args, want in cases:
+            with self.subTest(case=name):
+                self.assertAlmostEqual(stats.overlap_ratio(*args), want)
+        # 用 max 做分母只会算出 20%，那个读法是错的。
+        self.assertNotAlmostEqual(stats.overlap_ratio(12, 10, 10, 2), (12 - 10) / 10)
+        # 并行比串行还慢是可能的（争用），如实给负数。
         self.assertLess(stats.overlap_ratio(10, 12, 6, 4), 0)
 
-    def test_scale_ratio_rejected(self):
+    def test_overlap_rejects(self):
         with self.assertRaises(ValueError) as ctx:
             stats.overlap_ratio(10.1, 10.0, 10.0, 0.1)
         self.assertIn("量级比", str(ctx.exception))
-
-    def test_equal_sides_ok(self):
-        self.assertAlmostEqual(stats.overlap_ratio(8, 4, 4, 4), 1.0)
-
-    def test_zero_side_rejected(self):
-        with self.assertRaises(ValueError):
-            stats.overlap_ratio(5, 4, 5, 0)
-
-    def test_negative_input_rejected(self):
-        with self.assertRaises(ValueError):
-            stats.overlap_ratio(-1, 4, 5, 5)
+        for args in ((5, 4, 5, 0), (-1, 4, 5, 5)):
+            with self.subTest(args=args):
+                with self.assertRaises(ValueError):
+                    stats.overlap_ratio(*args)
 
 
 @unittest.skipUnless(_has_gpu(), "需要 GPU")

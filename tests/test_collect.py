@@ -220,10 +220,6 @@ class TestRender(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(out, "report.json")))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestEvidenceExtraction(unittest.TestCase):
     """证据只认可核对的片段，散文行不算。"""
 

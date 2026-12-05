@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import unittest
 
+import pytest
+
 from bench.check import correctness as C
 
 
@@ -133,6 +135,7 @@ class TestCheckAll(unittest.TestCase):
 
         return Ref()
 
+    @pytest.mark.slow
     def test_exact_passes(self):
         r = C.check_all(self.defn, self.workloads,
                         lambda t: t["A"] @ t["B"], self._ref())
@@ -180,10 +183,6 @@ class TestCheckAll(unittest.TestCase):
                         lambda t: t["A"] @ t["B"], self._ref())
         self.assertFalse(r.ok)
         self.assertIn("tolerance", r.note)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestIntegerExact(unittest.TestCase):

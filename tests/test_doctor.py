@@ -31,17 +31,19 @@ HCU[1]		: Performance Level: manual
 
 
 class TestSclkParsing(unittest.TestCase):
+    """hy-smi 解析：解析错会静默把错误 MHz 写进 trace，比抛异常危险。
+
+    2026-12-06 合并：同一解析器的多组断言收进表驱动用例（8 → 4）。
+    """
+
     def test_parses_level_and_mhz(self):
         with mock.patch.object(dcu, "_run", side_effect=lambda a, timeout=15.0: SAMPLE_G):
             d = dcu.current_sclk_detail()
+            # 一张卡降频就整机按降频算 —— 拿快卡的读数当机器状态会测成工作档。
+            self.assertEqual(dcu.current_sclk(), 1200)
         self.assertEqual(d["levels"], [5, 8])
         self.assertEqual(d["mhz"], [1200, 1350])
-
-    def test_min_not_max(self):
-        """一张卡降频就整机按降频算——拿快卡的读数当机器状态会测成工作档。"""
-        with mock.patch.object(dcu, "_run", side_effect=lambda a, timeout=15.0: SAMPLE_G):
-            self.assertEqual(dcu.current_sclk(), 1200)
-            self.assertEqual(dcu.current_sclk_detail()["min_level"], 5)
+        self.assertEqual(d["min_level"], 5)
 
     def test_garbage_returns_none(self):
         with mock.patch.object(dcu, "_run", return_value="hy-smi: command not found"):
@@ -62,14 +64,13 @@ class TestSclkParsing(unittest.TestCase):
 
         return run
 
-    def test_keeps_stable_low_card(self):
+    def test_sampling_robustness(self):
+        # 稳定读数是基础：card0 稳定 5，card1 稳定 8。
         with mock.patch.object(dcu, "_run", side_effect=self._fake_hy_smi([SAMPLE_G] * 3)), \
              mock.patch.object(dcu.time, "sleep", return_value=None):
             d = dcu.current_sclk_detail(samples=3)
-        self.assertEqual(d["levels"], [5, 8])  # card0 稳定 5，card1 稳定 8
-
-    def test_mode_beats_single_spike(self):
-        """负载刚结束时的单次抖动（1200）不该被读成"在降频"。"""
+        self.assertEqual(d["levels"], [5, 8])
+        # 负载刚结束时的单次抖动（1200）不该被读成"在降频"。
         spikes = [
             "HCU[0]: sclk clock level: 8 (1350Mhz)\n",
             "HCU[0]: sclk clock level: 5 (1200Mhz)\n",
@@ -80,18 +81,14 @@ class TestSclkParsing(unittest.TestCase):
             d = dcu.current_sclk_detail(samples=3)
         self.assertEqual(d["min_level"], 8)
 
-    def test_busy_parses_pcts(self):
+    def test_busy_and_perf_parsing(self):
         with mock.patch.object(dcu, "_run", side_effect=lambda a, timeout=15.0: SAMPLE_U):
             self.assertEqual(dcu._busy_pcts(), [3.0, 97.5])
             self.assertTrue(dcu.is_busy())
             self.assertFalse(dcu.is_busy(threshold=99.0))
-
-    def test_busy_when_unreadable(self):
-        """读不到占用率按忙处理：宁可不跑。"""
+        # 读不到占用率按忙处理：宁可不跑。
         with mock.patch.object(dcu, "_run", return_value=""):
             self.assertTrue(dcu.is_busy())
-
-    def test_perf_level_parses(self):
         with mock.patch.object(dcu, "_run", side_effect=lambda a, timeout=15.0: SAMPLE_P):
             self.assertEqual(dcu._perf_levels(), ["auto", "manual"])
 

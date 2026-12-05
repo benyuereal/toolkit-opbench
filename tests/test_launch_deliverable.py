@@ -107,6 +107,7 @@ def _sleep_proc(sec=30):
     return subprocess.Popen(["sleep", str(sec)])
 
 
+@pytest.mark.slow
 def test_no_deliverable_waits_until_timeout(cwd):
     p = _sleep_proc()
     try:
@@ -125,6 +126,7 @@ def test_exited_normally_is_not_delivered(cwd):
     assert _wait_with_deliverable(p, cwd, budget_s=5.0, poll_s=0.1) == "exited"
 
 
+@pytest.mark.slow
 def test_delivered_when_final_file_appears_and_settles(cwd):
     p = _sleep_proc()
     try:
@@ -145,6 +147,7 @@ def test_delivered_when_final_file_appears_and_settles(cwd):
         p.wait()
 
 
+@pytest.mark.slow
 def test_grace_restarts_when_file_keeps_changing(cwd):
     """交付物还在改的时候不许收工——否则拿到的是初版，不是它的定稿。"""
     p = _sleep_proc()
@@ -187,6 +190,7 @@ def test_deliverable_that_only_appears_at_the_end_is_still_caught(cwd):
 
 
 # ------------------------------------------- 早退默认关闭（否则丢 token/成本）
+@pytest.mark.slow
 def test_early_stop_off_by_default(tmp_path):
     """不设 OPBENCH_EARLY_STOP 时，交付物出现也不能提前收工。"""
     cwd = str(tmp_path)

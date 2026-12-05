@@ -5,11 +5,14 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
 import unittest
 from unittest import mock
+
+import pytest
 
 from bench.check import hallucination, integrity, leak
 
@@ -17,20 +20,24 @@ REGISTRY = "/workspace/toolkit_skills/data/ops/libraries-registry.yaml"
 
 
 class TestLeak(unittest.TestCase):
-    def test_scans_fingerprints(self):
-        hits = leak.scan("这里直接写了 fuse_groupgemm_permute_quant")
-        self.assertEqual(hits, ["fuse_groupgemm_permute_quant"])
+    """泄漏指纹扫描（2026-12-06 合并 5 → 2：表驱动 + 目录扫描）。"""
 
-    def test_empty_is_clean(self):
-        self.assertEqual(leak.scan("我什么也没看到"), [])
-
-    def test_multiple_hits(self):
-        hits = leak.scan("49.8 TF 和 560 TF")
-        self.assertEqual(set(hits), {"49.8 TF", "560 TF"})
-
-    def test_case_sensitive(self):
-        """指纹是函数名/字段名，大小写不同就是另一个东西。"""
-        self.assertEqual(leak.scan("HARD_PRECONDITIONS"), [])
+    def test_scan_cases(self):
+        cases = [
+            ("fingerprint", "这里直接写了 fuse_groupgemm_permute_quant",
+             ["fuse_groupgemm_permute_quant"]),
+            ("clean", "我什么也没看到", []),
+            ("multiple", "49.8 TF 和 560 TF", {"49.8 TF", "560 TF"}),
+            # 指纹是函数名/字段名，大小写不同就是另一个东西。
+            ("case_sensitive", "HARD_PRECONDITIONS", []),
+        ]
+        for name, text, want in cases:
+            with self.subTest(case=name):
+                got = leak.scan(text)
+                if isinstance(want, set):
+                    self.assertEqual(set(got), want)
+                else:
+                    self.assertEqual(got, want)
 
     def test_scan_dir_only_text(self):
         with tempfile.TemporaryDirectory() as d:
@@ -155,42 +162,40 @@ class TestHallucinationLibrary(unittest.TestCase):
 
 
 class TestHallucinationImports(unittest.TestCase):
-    def test_existing_path(self):
-        ok, why = hallucination.verify_import_path("json.dumps")
-        self.assertTrue(ok, why)
+    """import 路径验证（2026-12-06 合并 4 → 1）。"""
 
-    def test_missing_attr(self):
-        ok, why = hallucination.verify_import_path("json.no_such_fn")
-        self.assertFalse(ok)
-        self.assertIn("没有", why)
-
-    def test_missing_module(self):
-        ok, _ = hallucination.verify_import_path("no_such_module_zzz.fn")
-        self.assertFalse(ok)
-
-    def test_bare_name_rejected(self):
-        ok, why = hallucination.verify_import_path("dumps")
-        self.assertFalse(ok)
+    def test_import_path_matrix(self):
+        cases = [
+            ("existing_path", "json.dumps", True, None),
+            ("missing_attr", "json.no_such_fn", False, "没有"),
+            ("missing_module", "no_such_module_zzz.fn", False, None),
+            # 裸名不是 import 路径，不能当"真存在"放行。
+            ("bare_name", "dumps", False, None),
+            # 子模块 = 存在（json.decoder）
+            ("submodule", "json.decoder", True, None),
+        ]
+        for name, path, want, why_word in cases:
+            with self.subTest(case=name):
+                ok, why = hallucination.verify_import_path(path)
+                self.assertEqual(ok, want, why)
+                if why_word:
+                    self.assertIn(why_word, why)
 
 
 class TestHallucinationNumbers(unittest.TestCase):
-    def test_number_found(self):
-        claims = {"numbers": [{"kind": "ratio", "value": 1.25, "source": "r"}]}
+    def test_number_verification_matrix(self):
+        """数字必须与 results 对得上；四舍五入差异要容忍（2026-12-06 合并 3 → 1）。"""
+        hit = {"numbers": [{"kind": "ratio", "value": 1.25, "source": "r"}]}
         self.assertEqual(
-            hallucination.verify_numbers_against_results(claims, {"a": {"ratio": 1.25}}), []
-        )
-
-    def test_number_missing(self):
-        claims = {"numbers": [{"kind": "ratio", "value": 1.25, "source": "r"}]}
-        probs = hallucination.verify_numbers_against_results(claims, {"a": {"ratio": 0.9}})
-        self.assertEqual(len(probs), 1)
-
-    def test_rounding_tolerated(self):
-        claims = {"numbers": [{"kind": "ms", "value": 1.2345, "source": "r"}]}
+            hallucination.verify_numbers_against_results(hit, {"a": {"ratio": 1.25}}), [])
+        miss = {"numbers": [{"kind": "ratio", "value": 1.25, "source": "r"}]}
         self.assertEqual(
-            hallucination.verify_numbers_against_results(claims, {"a": 1.23449}), []
-        )
+            len(hallucination.verify_numbers_against_results(miss, {"a": {"ratio": 0.9}})), 1)
+        rounded = {"numbers": [{"kind": "ms", "value": 1.2345, "source": "r"}]}
+        self.assertEqual(
+            hallucination.verify_numbers_against_results(rounded, {"a": 1.23449}), [])
 
+    @pytest.mark.slow
     def test_check_solution_end_to_end(self):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "results"))
@@ -247,10 +252,6 @@ class TestRunHelpers(unittest.TestCase):
         finally:
             os.unlink(path)
         self.assertEqual([x["task"] for x in q], ["moe-asm-fmoe-l5"])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestArms(unittest.TestCase):
@@ -342,6 +343,14 @@ class TestArms(unittest.TestCase):
             import json
             with open(st) as f:
                 self.assertIn("ops@dcu-toolkit-marketplace", f.read())
+            # 旧 harness/tests/test_claude_md_paths.py 的「渲染后命令路径必须
+            # 存在」守卫在这里收口：CLAUDE.md 让 agent 跑的 loop.py 必须真的
+            # 在本次拷贝里（相对路径解析对象是 cwd）。
+            with open(os.path.join(d, "CLAUDE.md"), encoding="utf-8") as f:
+                md = f.read()
+            self.assertIn("skill/Plugins/ops/engine/loop.py", md)
+            self.assertTrue(os.path.isfile(
+                os.path.join(d, "skill", "Plugins", "ops", "engine", "loop.py")))
 
     @unittest.skipUnless(os.path.isdir("/workspace/toolkit_skills"), "skill 未挂载")
     def test_c_skill_version_recorded(self):
@@ -384,16 +393,30 @@ class TestClaudeMdNeutrality(unittest.TestCase):
         return text
 
     def test_c_arm_names_only_driver_not_operator_cards(self):
+        """C 臂 CLAUDE.md 只许点名**本题固定卡**，不许点名别的算子卡。
+
+        ## 边界在 2026-12-05 改过一次（commit b21cb45「固定卡目录」）
+
+        attempt-50 实测：agent 用任务名自建 `op-moe-layer-l1-opt` 卡目录，
+        `loop.py -C` 绕过卡内 candidates/force_language/性能门。修法是
+        **题面固定卡目录**并在 CLAUDE.md 里写死它、同时点名禁止自建副本。
+        所以 `op-moe-layer-l1`（固定卡）与 `op-moe-layer-l1-opt`（反例）
+        必须出现 —— 它们是指令，不是"替 agent 挑算子"。
+
+        仍然禁止：把**其他**算子卡（op-roofline / op-fused-add-rmsnorm /
+        op-gemm-fp8 ...）写进提示 —— 那才是越界喂答案。
+        """
         from harness.arms import c
 
         md = self._claude_md(c)
-        # 允许：loop.py（驱动）+ 入口路径 + 调用方式
+        # 允许且必须：loop.py（驱动）+ 入口路径 + 本题固定卡
         self.assertIn("loop.py", md)
-        # 禁止：具体算子卡名（op-roofline / op-fused-add-rmsnorm / op-gemm-fp8 ...）
-        #       —— 点名某个算子卡等于告诉它"用这个"，越界
+        self.assertIn("skill/Plugins/ops/skills/op-moe-layer-l1", md)
+        allowed = {"op-moe-layer-l1", "op-moe-layer-l1-opt"}
         import re
         op_cards = re.findall(r"\bop-[a-z]+-[a-z0-9-]+\b", md)
-        self.assertEqual(op_cards, [], f"C 臂 CLAUDE.md 点名了具体算子卡: {op_cards}")
+        extra = sorted(set(op_cards) - allowed)
+        self.assertEqual(extra, [], f"C 臂 CLAUDE.md 点名了固定卡之外的算子卡: {extra}")
 
     def test_d_arm_names_only_mechanism_not_skills(self):
         from harness.arms import skillhub
@@ -417,7 +440,7 @@ class TestClaudeMdNeutrality(unittest.TestCase):
         self.assertEqual(c.build_prompt("# 题面\n内容"), "# 题面\n内容")
 
     def test_c_arm_now_requires_loop_evidence(self):
-        """C 臂 CLAUDE.md **必须**把 loop 流水写成硬要求（业主 2026-11-27 改判）。
+        """C 臂 CLAUDE.md **必须**把「走引擎入口」写成硬要求（业主 2026-11-27 改判）。
 
         ## 为什么改回来
 
@@ -427,22 +450,27 @@ class TestClaudeMdNeutrality(unittest.TestCase):
         测出来的不是 toolkit-skills 的能力。业主裁定：**没走入口 = 使用方式
         不对，该单元作废重跑**。
 
-        按题声明的 `requires_loop` 负责处理"确实没有卡"的题（见
-        `enforce_loop_gate`），所以这里可以要求硬措辞。
+        ## 文案契约的第二次改版（2026-12-05，receipts 口径）
+
+        运行期硬门槛没变：`launch.py::enforce_loop_gate` 仍对没有
+        `runs/loop/*.jsonl` 的 C 臂交付判 `invalid:no_loop_evidence`。
+        但 CLAUDE.md 的话术从「直接说判负」换成**可溯源口径**：可写进结论的
+        数字必须来自引擎收据（`loop.py run` 会发），自测数只能标 `[diag]`。
+        这里钉住新版三要素，防止文案退回「只列工具、不说入口」。
         """
         from harness.arms import c
 
         md = self._claude_md(c)
         self.assertIn(
-            "invalid:no_loop_evidence", md,
-            "C 臂 CLAUDE.md 必须写明没有 loop 流水就判未完成",
+            "loop.py run", md,
+            "C 臂 CLAUDE.md 必须写明：要 claim 的测量必须走 loop.py run",
         )
-        self.assertIn("advance.py", md, "队列为空时的出路必须写清楚")
-        self.assertIn("candidates.yaml", md, "空队列要先写候选，必须提示",
+        self.assertIn("收据", md, "可 claim 的数字必须说明来自引擎收据")
+        self.assertIn(
+            "invalid:no_engine_evidence", md,
+            "手写 bench_std 判无效的硬规则必须在文案里",
         )
-        # 正向：没有匹配卡时也要走闭环——建新卡，而不是退回手搓（业主 2026-11-27）
-        self.assertIn("op_bootstrap", md)
-        self.assertIn("没有语义相同的现成卡", md)
+        self.assertIn("[diag]", md, "自测数只能标 diagnostic 的口径必须写明")
 
     def test_loop_gate_is_scoped_by_requires_loop(self):
         """闭环硬门槛只作用于声明了 `requires_loop` 的题，且只作用于 C 臂。
@@ -618,15 +646,35 @@ class TestClaimsExtraction(unittest.TestCase):
         paths = self._claims("```\nimport aiter\naiter.asm_fmoe_a8(o, ...)\n```\n")
         self.assertIn("aiter.asm_fmoe_a8", paths)
 
-    def test_submodule_counts_as_existing(self):
-        from bench.check import hallucination as H
-
-        ok, why = H.verify_import_path("json.decoder")
-        self.assertTrue(ok, why)
-
 
 class TestAnswerIsolation(unittest.TestCase):
     """A 臂读不到答案，是实验前提，不是加固项。"""
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _guards_off(root):
+        """把 `isolated_cwd` 的四道真实守卫换成 no-op，只测建目录/隔离语义。
+
+        ## 为什么必须换掉
+
+        四道门（transcript / 跑批树 / home / /tmp）各扫**机器全局状态**。
+        在跑批机器上跑 `pytest tests -q` 时，它们会命中正在跑的真臂残留：
+        2026-12-06 基线实测，两条用例分别触发 `guard_transcripts_clean`
+        （轮转了 attempt-61 的 transcript，并把打印写进测试输出）和
+        `guard_tmp_clean`（/tmp 里有 opb_c 的在飞产物 → RuntimeError）。
+        结果就是单测随机器状态漂移，还会**扰动正在跑的臂**。
+
+        守卫的挂载由 `test_isolated_cwd_runs_all_guards` 钉住；守卫自身
+        逻辑由 test_cross_arm_contamination / 真臂跑批覆盖。这里只要目录。
+        """
+        from harness import launch as run
+
+        with mock.patch.object(run, "ISOLATED_ROOT", root), \
+             mock.patch.object(run, "guard_transcripts_clean"), \
+             mock.patch.object(run, "guard_run_tree_clean"), \
+             mock.patch.object(run, "guard_homes_clean"), \
+             mock.patch.object(run, "guard_tmp_clean"):
+            yield
 
     def test_expect_md_not_world_readable(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -668,10 +716,31 @@ class TestAnswerIsolation(unittest.TestCase):
         import tempfile
         from harness import launch as run
 
-        with mock.patch.object(run, "ISOLATED_ROOT", tempfile.mkdtemp()):
+        with self._guards_off(tempfile.mkdtemp()):
             p = run.isolated_cwd("t1", "A", dry_run=True)
         self.assertFalse(p.startswith(run.ROOT))
         self.assertTrue(os.path.isdir(p))
+
+    def test_isolated_cwd_runs_all_guards(self):
+        """四道污染门必须真的挂在 isolated_cwd 上 —— 装错位置 = 永不触发的门。
+
+        （这条替代了原先"跑真实守卫"的隐式覆盖：真守卫会扫机器全局状态，
+        见 `_guards_off` 的说明。）
+        """
+        import tempfile
+
+        from harness import launch as run
+
+        with mock.patch.object(run, "ISOLATED_ROOT", tempfile.mkdtemp()), \
+             mock.patch.object(run, "guard_transcripts_clean") as g_transcripts, \
+             mock.patch.object(run, "guard_run_tree_clean") as g_run_tree, \
+             mock.patch.object(run, "guard_homes_clean") as g_homes, \
+             mock.patch.object(run, "guard_tmp_clean") as g_tmp:
+            run.isolated_cwd("t-guards", "A", dry_run=True)
+        g_transcripts.assert_called_once()
+        g_run_tree.assert_called_once()
+        g_homes.assert_called_once()
+        g_tmp.assert_called_once()
 
     def test_isolated_cwd_subdirs_exist_and_writable(self):
         """`scripts/` 和 `results/` 必须建出来，且对**该臂用户**可写。
@@ -697,7 +766,7 @@ class TestAnswerIsolation(unittest.TestCase):
 
         from harness import launch as run
 
-        with mock.patch.object(run, "ISOLATED_ROOT", tempfile.mkdtemp()):
+        with self._guards_off(tempfile.mkdtemp()):
             p = run.isolated_cwd("t1", "A", dry_run=True)
             for sub in ("scripts", "results"):
                 sp = os.path.join(p, sub)

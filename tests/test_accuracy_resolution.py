@@ -13,6 +13,9 @@ import pytest
 import harness.launch as L
 from harness.launch import enforce_accuracy
 
+# 真实执行用户实现（torch 张量对比），单例 ~3s：快速道用 -m "not slow" 排除。
+pytestmark = pytest.mark.slow
+
 
 def _make_task(root, task="t-acc"):
     d = os.path.join(root, "tasks", task)
