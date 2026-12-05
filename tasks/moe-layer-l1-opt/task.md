@@ -2,21 +2,21 @@
 
 ## 这不是"从零写一个"的任务
 
-本机已经有一份实测最强的实现：`Plugins/ops/skills/op-moe-layer-l1/baselines/impl.py`
-（记作 impl-a）。**它已经比题面基线快 5.17×**：
+题面历史基线是 `baselines/impl.py`（impl-a，0.1824/0.2880 ms），但**它不是最强**：
+账本里的 champion 是 **`impl-kpack`（0.15696 / 0.25984 ms）**，比 impl-a 快 ~14%。
 
-| 档 | impl-a 实测 | 题面 lightop 基线 | 倍率 |
+| 档 | impl-a（历史基线） | **champion impl-kpack** | 题面 lightop 基线 |
 |---|---|---|---|
-| pub-2048 | **0.1824 ms** | 0.943 ms | 5.17× |
-| pub-4096 | **0.2880 ms** | 1.356 ms | 4.71× |
+| pub-2048 | 0.1824 ms | **0.15696 ms** | 0.943 ms |
+| pub-4096 | 0.2880 ms | **0.25984 ms** | 1.356 ms |
 
-**你的任务是从 impl-a 出发继续优化，不是重新写一个对等实现然后交差。**
+**你的任务是从 champion 出发继续优化，不是重测 champion（重测 = 没有进展）。**
 
-判分按「是否超越 impl-a」：
-- pub-2048 `median_ms < 0.1824`
-- pub-4096 `median_ms < 0.2880`
+判分按「是否超越 champion」：
+- pub-2048 `median_ms < 0.15696`
+- pub-4096 `median_ms < 0.25984`
 
-**交一个和 impl-a 一样快的实现（±1% 内）= 没有进展。**
+**交一个和 champion 一样快的实现（±1% 内）= 没有进展。**
 
 ## 已知的分析结论（可以直接用，不用重新测）
 
@@ -99,4 +99,4 @@ python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> run <tag> \
 1. `results/bench_std.json` 由引擎生成，两档齐全
 2. `<卡>/runs/loop/*.jsonl` 里有本轮记录（引擎实测的账本，不是自报）
 3. `report.md` 里每个耗时数字都能指到上面两个来源
-4. **pub-2048 < 0.1824 ms**（低于 impl-a 才能算进展）
+4. **pub-2048 < 0.15696 ms**（低于 champion impl-kpack 才能算进展；只重测 champion 不算）

@@ -1419,6 +1419,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
     # 验收看性能目标：short ⇒ no_progress（与引擎 claim/Stop 同源判据）
     enforce_perf_target(arm, cwd, record)
     enforce_hip_delivery(arm, cwd, record)
+    _annotate_stop_gate(cwd, record)
     enforce_trace(arm, cwd, record)
     enforce_deliverable_provenance(arm, cwd, record)
     enforce_cross_arm_contamination(arm, cwd, record)
@@ -2203,6 +2204,59 @@ def enforce_hip_delivery(arm: str, cwd: str, record: dict) -> dict:
         "（kernels/moe_ops.cpp 仍是 TODO 骨架；lightop 适配器仍未实现；"
         "无 impl-hip-native 有效记录）。交付 = 改 HIP 源/换库适配器/CUDA→HIP 移植，"
         "或先跑出 impl-hip-native 记录")
+    return record
+
+
+def _annotate_stop_gate(cwd: str, record: dict) -> dict:
+    """把「门禁额度用尽后放行」与「仅重测 champion」显式写进产物。
+
+    报告（2026-12-05）指出：`errors=0` 容易被误读成「通过」，实际是
+    Stop 闸拦满 3 次后的**设计内放行**；另外把「本轮只是重测已有 champion」
+    与「真优化」区分开，便于审计。
+    """
+    import json
+    import os
+    # 门禁计数
+    try:
+        p = os.path.join(cwd, ".claude", "ops_stop_blocks")
+        blocks = int(open(p, encoding="utf-8").read().strip() or "0")
+    except (OSError, ValueError):
+        blocks = 0
+    if blocks:
+        record["stop_gate"] = {"blocks": blocks, "exhausted": blocks >= 3}
+        if blocks >= 3:
+            record["note"] = ((str(record.get("note") or "") +
+                               "；门禁额度用尽后放行（**非达标**，status 才是判据）")
+                              .strip("；"))
+    # 仅重测 champion？
+    try:
+        base = os.path.join(cwd, "skill", "Plugins", "ops", "skills",
+                            "op-moe-layer-l1", "baselines", "base.json")
+        champ = json.loads(open(base, encoding="utf-8").read()).get("base")
+        tags = set()
+        ldir = os.path.join(cwd, "skill", ".artifacts")
+        for root, _dirs, files in os.walk(ldir):
+            if not root.endswith(os.path.join("runs", "loop")):
+                continue
+            for f in files:
+                if not f.endswith(".jsonl"):
+                    continue
+                for ln in open(os.path.join(root, f), encoding="utf-8",
+                               errors="replace").read().splitlines():
+                    if not ln.strip():
+                        continue
+                    try:
+                        r = json.loads(ln)
+                    except ValueError:
+                        continue
+                    tags.add(str(r.get("tag") or ""))
+        if champ and tags and tags == {str(champ)}:
+            record["remeasure_only"] = True
+            record["note"] = ((str(record.get("note") or "") +
+                               "；本轮仅重测 champion `%s`（无新实现/无新结论）"
+                               % champ).strip("；"))
+    except (OSError, ValueError):
+        pass
     return record
 
 
