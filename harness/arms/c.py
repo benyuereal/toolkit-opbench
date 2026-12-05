@@ -55,6 +55,11 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 它给出六步闭环的操作手册（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）。
 本题的卡另有自己的 skill：`Skill(skill="ops:op-moe-layer-l1")`（含实测起点与已知失效条件）。
 
+**卡目录是固定的**：`skill/Plugins/ops/skills/op-moe-layer-l1`。
+**禁止自建/复制卡目录**（例如把任务名当卡名建 `op-moe-layer-l1-opt`）——
+在那种目录里跑 `loop.py -C …` 会绕过卡内 candidates/force_language/性能门，
+属于无效交付，PreToolUse 门会直接拒。
+
 **为什么必须**：不加载它，你会靠 `cat` 读引擎源码去猜流程 —— 实测这样要花 10 分钟，
 而且会漏掉引擎的六道门和五元组口径。加载只要 30 秒。
 
