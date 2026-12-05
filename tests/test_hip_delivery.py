@@ -76,10 +76,20 @@ def test_hip_source_implemented_ok(tmp_path):
     assert H.enforce_hip_delivery("C", str(cwd), rec)["status"] == "ok"
 
 
-def test_lightop_adapter_ok(tmp_path):
+def test_lightop_adapter_not_counted(tmp_path):
+    """attempt-36 教训：lightop 适配器不算 HIP 交付。"""
     cwd = _mk(tmp_path, lightop="def moe_layer(*a, **k):\n    return None\n")
     rec = {"status": "no_progress"}
-    assert H.enforce_hip_delivery("C", str(cwd), rec)["status"] == "no_progress"
+    out = H.enforce_hip_delivery("C", str(cwd), rec)
+    assert out["status"] == "invalid:hip_missing", out
+
+
+def test_impl_broken_record_not_counted(tmp_path):
+    cwd = _mk(tmp_path, ledger=[{"tag": "impl-hip-native",
+                                 "decision": "IMPL_BROKEN"}])
+    rec = {"status": "ok"}
+    out = H.enforce_hip_delivery("C", str(cwd), rec)
+    assert out["status"] == "invalid:hip_missing", out
 
 
 def test_ledger_record_ok(tmp_path):

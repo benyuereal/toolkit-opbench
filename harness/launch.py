@@ -2098,9 +2098,8 @@ def _hip_artifact_missing(card_dir) -> bool:
     import os
     card = str(card_dir)
     # 骨架标记还在 → 没交付
-    stubs = [(os.path.join(card, "kernels", "moe_ops.cpp"), "TODO(agent)"),
-             (os.path.join(card, "baselines", "impl_p0_lightop_moe_chain.py"),
-              "raise NotImplementedError")]
+    # lightop 适配器不算 HIP 交付（attempt-36 实测：写适配器后被放过）
+    stubs = [(os.path.join(card, "kernels", "moe_ops.cpp"), "TODO(agent)")]
     stubs_hit = 0
     delivered = False
     for path, marker in stubs:
@@ -2141,7 +2140,8 @@ def _hip_artifact_missing(card_dir) -> bool:
                     r = _json.loads(ln)
                 except ValueError:
                     continue
-                if str(r.get("decision") or "") not in ("", "ERROR"):
+                _dec = str(r.get("decision") or "")
+                if _dec not in ("", "ERROR") and "BROKEN" not in _dec:
                     delivered = True
     except OSError:
         pass
