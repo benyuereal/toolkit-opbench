@@ -409,8 +409,27 @@ def mount(cwd: str) -> list[str]:
 
 
 def skill_version() -> dict:
-    """记录被测 skill 的版本。离开它结果没法解释。"""
-    info = {"root": SKILL_ROOT, "git_head": None, "dirty": None}
+    """记录被测 skill 的版本。离开它结果没法解释。
+
+    ## P2（2026-12-05）：dirty 只记布尔值 ⇒ 副本不可复现
+
+    实测：35 个 attempt 的 `skill_version.dirty` 几乎全为 True，而 `dirty=True`
+    是个**没有信息量**的断言 —— 它只说「工作树不干净」，不说「哪里不干净」。
+    后果是 attempt-49 跑的是 `67ce1e8`（缺 b4c9096 的语言晋升 fast_lane 分段
+    优先），因为副本拷贝早于那个 commit；光看 meta 的 `git_head` + `dirty=True`
+    无法判断它到底吃到了哪些改动，只能靠人去翻副本。
+
+    这里补三件事，让「这一轮跑的是什么」可判定：
+      · `dirty_files` —— 脏文件清单（截断到 20 条），能看出改的是引擎还是数据；
+      · `dirty_engine` —— 脏文件里有没有 `Plugins/ops/engine/` 或 `scripts/`，
+        这是**会改变判定/路由逻辑**的改动，比数据脏严重得多；
+      · `head_short` —— 7 位短 hash，方便人眼比对。
+
+    刻意不加「脏就拒跑」：引擎正在被多人并行改，强制干净树会卡死迭代。
+    正确做法是**让脏可追溯**，而不是禁止脏。
+    """
+    info = {"root": SKILL_ROOT, "git_head": None, "head_short": None,
+            "dirty": None, "dirty_files": [], "dirty_engine": False}
     try:
         head = subprocess.run(
             ["git", "-C", SKILL_ROOT, "rev-parse", "HEAD"],
@@ -418,12 +437,29 @@ def skill_version() -> dict:
         )
         if head.returncode == 0:
             info["git_head"] = head.stdout.strip()
+            info["head_short"] = info["git_head"][:7]
         dirty = subprocess.run(
             ["git", "-C", SKILL_ROOT, "status", "--porcelain"],
             capture_output=True, text=True, timeout=30,
         )
         if dirty.returncode == 0:
-            info["dirty"] = bool(dirty.stdout.strip())
+            lines = [ln for ln in dirty.stdout.splitlines() if ln.strip()]
+            info["dirty"] = bool(lines)
+            # porcelain 每行前 3 列是状态码 + 空格，后面是路径（重命名带 ->）
+            files = []
+            for ln in lines:
+                path = ln[3:].strip()
+                if " -> " in path:                     # 重命名取新路径
+                    path = path.split(" -> ", 1)[1]
+                if path:
+                    files.append(path)
+            info["dirty_files"] = files[:20]
+            info["dirty_count"] = len(files)
+            info["dirty_engine"] = any(
+                f.startswith("Plugins/ops/engine/")
+                or f.startswith("Plugins/ops/hooks/")
+                or f.startswith("scripts/")
+                for f in files)
     except (OSError, subprocess.SubprocessError):
         pass
     return info
