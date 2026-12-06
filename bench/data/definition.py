@@ -35,6 +35,10 @@ _COMMON_KEYS = {
     # 为什么必须加（2026-12-03 实测）：没有它，「跑一遍基线、交它自己的数」就算完成，
     # agent 从不优化，分析工具因此无人使用（3 次真臂 n_tool 全 0）。
     "must_beat",
+    # 目标卡声明（2026-12-06，attempt-66 前补）：harness 的「跑错卡」验收门按它判
+    # `invalid:wrong_card`。题面正文通常写完整路径；`-opt` 族题面用 `<卡>` 占位，
+    # 需要在 definition.json 里显式声明（见 harness/launch.py::_task_target_card）。
+    "target_card",
 }
 _JUDGMENT_KEYS = {
     "id", "kind", "family", "tier", "question", "expected_verdict",
@@ -269,6 +273,17 @@ def validate(d: dict) -> list[str]:
             mb = dcu.get("min_l2_flush_mb")
             if mb is not None and (not _is_num(mb) or mb <= 0):
                 problems.append("dcu.min_l2_flush_mb 必须是正数")
+
+    # 目标卡声明：harness 的 target-card 门直接拿它跟交付卡比（错了判 invalid:wrong_card）。
+    # 空/拼错会让门静默失效，所以这里严格校验，不许"写了但形状不对"。
+    target_card = d.get("target_card")
+    if target_card is not None:
+        if not isinstance(target_card, str) or \
+                not target_card.strip().startswith("op-"):
+            problems.append(
+                "target_card 必须是 `op-<卡名>` 形式的非空字符串"
+                "（harness 用它判「跑错卡」）"
+            )
     return problems
 
 

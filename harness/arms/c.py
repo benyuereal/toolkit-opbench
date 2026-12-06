@@ -241,7 +241,7 @@ mkdir -p runs/pmc
 
 **C. 多轮自动编排**（队列空了会自动 forge 候选）：
 
-    python3 -I scripts/advance.py --card <卡> --max-rounds 3
+    python3 -I skill/scripts/advance.py --card <卡> --max-rounds 3
 
 ## 交付前必须过审计
 
@@ -254,7 +254,7 @@ mkdir -p runs/pmc
 
 `skill/Plugins/ops/op-atlas/INDEX.md` 是按场景/族列的一览（**Bash 读它没问题**）。
 
-**没有语义相同的现成卡** → `python3 -I skill/Plugins/scripts/op_bootstrap.py` 建一张。
+**没有语义相同的现成卡** → `python3 -I skill/scripts/op_bootstrap.py` 建一张。
 **「没有现成卡」不是退回无记录测量的理由** —— 你可以测，但必须 record。
 
 ## 预算门：账本为空之前别烧预算做长分析

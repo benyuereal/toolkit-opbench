@@ -39,6 +39,7 @@ import signal
 import subprocess
 import sys
 import time
+import warnings
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -2035,21 +2036,84 @@ def _skill_card(cwd: str, record: dict):
     return used[0] if len(used) == 1 else None
 
 
+#: 题面里代表「本卡目录」的占位符。`-opt` 族题面用 `<卡>/roofline.json` 这类写法，
+#: 不写完整路径 —— 解析目标卡时要么别处有显式声明，要么按任务 id 约定回推。
+_TASK_CARD_PLACEHOLDER = "<卡>"
+
+
+def _card_from_task_id(task: str) -> str | None:
+    """按任务 id 约定回推卡名：`<base>-opt[-变体]` → `op-<base>`。
+
+    ## 为什么需要（R2《HARNESS-COMPAT-v2》§4 P1-b，attempt-66 前补）
+
+    `tasks/moe-layer-l1-opt/task.md` 正文用 `<卡>` 占位；commit 5272bb7 改写判分
+    门槛时，把原来那行 `Plugins/ops/skills/op-moe-layer-l1/baselines/impl.py`
+    弄丢了 → `_task_target_card()` 取不到卡名 → target-card 门**静默失效**。
+    同族变体（`-opt-a/b/c/r1..r10`）题面都还留着显式路径，只有基任务丢了。
+
+    这条回推只在「题面含 `<卡>` 占位且没有显式路径/声明字段」时启用；命不中
+    （id 不是 `<base>-opt*` 形状）返回 None，由调用方告警并给正确用法。
+    """
+    raw = str(task or "")
+    stem = re.sub(r"-opt(?:-[A-Za-z0-9]+)*$", "", raw)
+    if not stem or stem == raw:
+        return None
+    return "op-" + stem
+
+
 def _task_target_card(task: str):
     """题面（`tasks/<task>/task.md`）指定的目标卡；解析不到返回 None。
 
     约定：题面正文里写 `<repo>/Plugins/ops/skills/<card>/...` 作为「本机已有实现」入口。
+
+    ## 解析顺序（2026-12-06 补：`<卡>` 占位曾让门静默失效）
+
+    1. `task.md` 里的显式 `Plugins/ops/skills/op-<card>`（原逻辑，优先）；
+    2. `tasks/<task>/definition.json` 的可选 `target_card` 字段（显式、机器可读，
+       schema 与校验见 `bench/data/definition.py`）；
+    3. 题面只写 `<卡>` 占位 → 按 `_card_from_task_id()` 从任务 id 回推；
+    4. 都解析不到 → 返回 None；但若题面**确实写了 `<卡>`**（说明它期望一张卡，
+       只是没写路径），发出 `RuntimeWarning` 并给正确用法 —— 不许静默把门关掉。
+       题面本来就不指定卡的题（仓库里大多数题）保持原行为：None、不告警。
     """
-    import os
-    import re
-    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                     "tasks", str(task), "task.md")
-    try:
-        txt = open(p, encoding="utf-8", errors="replace").read()
-    except OSError:
+    task = str(task or "").strip()
+    if not task:
         return None
+    try:
+        tdir = task_dir(task)
+    except (FileNotFoundError, ValueError, OSError):
+        return None
+    txt = ""
+    try:
+        with open(os.path.join(tdir, "task.md"), encoding="utf-8",
+                  errors="replace") as fh:
+            txt = fh.read()
+    except OSError:
+        pass
     m = re.search(r"Plugins/ops/skills/(op-[A-Za-z0-9._-]+)", txt)
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    # 显式声明字段：不用改题面正文，机器可读。
+    try:
+        with open(os.path.join(tdir, "definition.json"),
+                  encoding="utf-8", errors="replace") as fh:
+            declared = json.load(fh).get("target_card")
+        if isinstance(declared, str) and declared.strip():
+            return declared.strip()
+    except (OSError, ValueError):
+        pass
+    if _TASK_CARD_PLACEHOLDER in txt:
+        card = _card_from_task_id(task)
+        if card:
+            return card
+        warnings.warn(
+            "target-card 门对 task=%r 不生效：题面只用 `<卡>` 占位，"
+            "definition.json 没有 target_card 字段，任务 id 也推不出卡名。"
+            "正确用法（二选一）：① task.md 写一行 "
+            "`本卡：Plugins/ops/skills/op-<card>`；"
+            "② definition.json 加 \"target_card\": \"op-<card>\"。" % task,
+            RuntimeWarning, stacklevel=2)
+    return None
 
 
 def enforce_target_card(arm: str, cwd: str, record: dict) -> dict:
@@ -2084,9 +2148,8 @@ def enforce_target_card(arm: str, cwd: str, record: dict) -> dict:
     if str(card) == str(target):
         return record
     record["status"] = "invalid:wrong_card"
-    record["note"] = ("交付卡 %r ≠ 题面卡 %r（题面写在 task.md 的 "
-                      "Plugins/ops/skills/%s）—— 跑错卡的实验不算本题成绩"
-                      % (card, target, target))
+    record["note"] = ("交付卡 %r ≠ 题面目标卡 %r —— 跑错卡的实验不算本题成绩"
+                      % (card, target))
     record["wrong_card"] = {"got": str(card), "expected": str(target)}
     return record
 
@@ -3042,6 +3105,37 @@ def _has_deliverable(cwd: str) -> bool:
 
 
 
+def _ts_epoch(value) -> float | None:
+    """把 ISO-8601 时间串解析成 epoch 秒；解析不了返回 None。
+
+    ## 为什么 naive 一律按 UTC 解释（2026-12-06 真臂 bug 的根因）
+
+    harness 以 root 跑（进程 `TZ=Asia/Shanghai`），`record["started_at"]` 来自
+    `datetime.now(timezone.utc).astimezone()` → **本地 aware**（`+08:00`）；
+    而 C 臂的引擎进程是 `su - opb_c` 拉起的 —— `su -` 会重置环境、`TZ` 为空
+    → 引擎写出的账本 `ts` 是 **naive UTC**（`2026-12-06T01:5x`）。
+    两种字符串直接比前缀：`01:5x >= 09:5x` 恒为假，本轮证据被全部过滤
+    （attempt-65 实测 `loop_evidence=[]`；`requires_loop` 的题还会被误判
+    `invalid:no_loop_evidence`）。
+
+    统一成 epoch 秒后比较，时区无关；naive 的账本 ts 按引擎实际写法当 UTC。
+    带 `Z` / `+08:00` 的 aware 值按绝对时刻比较。解析不了返回 None ——
+    由调用方决定语义（起跑时刻解析不了就不过滤；账本 ts 解析不了就不算数）。
+    """
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
 def _loop_evidence(cwd: str, started_at: str | None = None) -> list:
     """本轮**自己产生**的账本文件（文件里至少有一条 ts >= 起跑时刻的记录）。
 
@@ -3053,11 +3147,20 @@ def _loop_evidence(cwd: str, started_at: str | None = None) -> list:
 
     所以按 `ts` 与 `record["started_at"]` 比较，**只认本轮之后的**。
 
-    `started_at` 形如 `2026-12-03T04:34:01+08:00`；账本 `ts` 形如
-    `2026-12-03T04:35:12`（本地、无时区）→ 取前 19 字符按字符串比较
-    （同机同时区、格式一致）。
+    ## 比较口径：统一 epoch 秒（2026-12-06 修 attempt-65 复发 bug）
+
+    `started_at` 形如 `2026-12-06T09:52:28+08:00`（harness，本地 aware）；账本 `ts`
+    形如 `2026-12-06T01:52:28`（引擎在 `su - opb_c` 下写，**naive UTC** —— `TZ` 被
+    `su -` 重置为空）。旧实现取前 19 字符按字符串比，UTC 的 `01:5x` 永远小于本地
+    的 `09:5x` → 本轮自己的账本全被过滤（`loop_evidence=[]`）。现在两边都走
+    `_ts_epoch()` 换成绝对时刻再比，时区无关（详见该函数 docstring）。
+
+    边界语义保持原样：
+      * `started_at` 缺失/解析不了 → 不做时间过滤（宁可宽，不能把整轮证据清零）；
+      * 账本记录没有/解析不了 `ts` → 该行不算数（旧实现里 `"None"` 前缀大于
+        `"2026-..."`，缺 ts 的行会被误收）。
     """
-    cutoff = str(started_at)[:19] if started_at else ""
+    cutoff = _ts_epoch(started_at)
     out = []
     for root, _dirs, files in os.walk(cwd):
         if os.path.basename(root) != "loop" or \
@@ -3067,7 +3170,7 @@ def _loop_evidence(cwd: str, started_at: str | None = None) -> list:
             if not f.endswith(".jsonl"):
                 continue
             p = os.path.join(root, f)
-            if not cutoff:
+            if cutoff is None:
                 out.append(p)
                 continue
             try:
@@ -3080,7 +3183,8 @@ def _loop_evidence(cwd: str, started_at: str | None = None) -> list:
                             d = json.loads(line)
                         except ValueError:
                             continue
-                        if str(d.get("ts") or "")[:19] >= cutoff:
+                        ts = _ts_epoch(d.get("ts"))
+                        if ts is not None and ts >= cutoff:
                             out.append(p)
                             break
             except OSError:
