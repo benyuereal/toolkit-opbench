@@ -64,6 +64,45 @@ ENV_FILE = os.environ.get("OPBENCH_ENV", "/workspace/tsoc.env")
 # CLI 默认的 high 会被 400 拒掉。用 OPBENCH_EFFORT 传，空则不传该 flag。
 EFFORT = os.environ.get("OPBENCH_EFFORT", "")
 
+# ------------------------------------------------ 本臂额外 env（attempt-67，HARNESS-ENV）
+#
+# ## 为什么需要（2026-12-06 实测，见 docs/design/HARNESS-ENV.md）
+#
+# attempt-67 要把 v2 接线开关（`OPS_V2=prompt` / `next` / `shadow`，见
+# `docs/design/V2-WIRING-PLAN.md`）传进被测 agent。但 C 臂带独立用户，
+# 走的是 `su - opb_c -c "<cmd>"`：**登录 shell 会重置环境**，`subprocess`
+# 的 `env=` 到不了被测进程。实测（不跑真臂，把 claude 换成 `printenv`）：
+#
+#     C 臂（su - opb_c）: OPS_V2=<unset>     ← env= 被登录 shell 丢了
+#     B 臂（无 su）     : OPS_V2=prompt     ← env= 直接生效
+#
+# 所以只在启动方 `export OPS_V2=prompt` 不够，必须在 su 子 shell 里显式 export。
+#
+# ## 机制（默认空、向后兼容）
+#
+#   * `--arm-env K=V`（可重复）或 `OPBENCH_ARM_ENV="K=V K2=V2"`（空白/逗号分隔）；
+#     `--arm-env` 覆盖同名 `OPBENCH_ARM_ENV`。
+#   * 不给（默认）→ 不注入任何额外 env，行为与改动前逐字节一致。
+#   * 两条路径都注入：无 su 走 `env=`；有 su 在子 shell 里 `export`（和绑卡/预算
+#     同一个坑，见 `_execute_once` 的注释）。
+#   * 生效值写进 `record["arm_env"]` → attempt 的 `meta.json`（空 dict 也显式记录，
+#     「没加」和「加了但为空」在审计时不是一回事）。
+#   * **不改 `os.environ`**：额外 env 只进被测子进程，不泄漏到执行器本身、
+#     别的臂、以及复测脚本（`_engine_recheck` 等拿的是 `os.environ`）。
+ARM_ENV: dict[str, str] = {}
+_ARM_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# 这些 key 由执行器/登录 shell 自己管。允许 `--arm-env` 覆盖会**静默**破坏
+# 一臂一卡、预算截止、鉴权来源或 DTK 动态库路径——实验结论会变成噪声，
+# 且现象很像"模型不行"，极难归因。直接拒绝，不做静默覆盖。
+_ARM_ENV_RESERVED = frozenset({
+    "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES",     # 一臂一卡
+    "OPS_GPU",                                        # toolkit loop.py 选卡
+    "OPBENCH_DEADLINE_TS", "OPBENCH_BUDGET_S",        # 预算截止
+    "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN",     # 鉴权来源（ENV_FILE 专管）
+    "ANTHROPIC_API_KEY",
+    "LD_PRELOAD", "LD_LIBRARY_PATH", "PATH",          # DTK 登录环境
+})
+
 # 三臂共用的工具白名单。改它等于改实验条件，三臂必须同步。
 # `Skill` 必须在列表里：插件里 168 个 SKILL.md 只能通过 Skill 工具加载。
 # 2026-12-02 实测：缺它时 C 臂 8 个会话 ~550 次工具调用里 Skill = 0 次，
@@ -1076,6 +1115,100 @@ def _quote_for_shell(argv: list[str]) -> str:
     return " ".join(shlex.quote(a) for a in argv)
 
 
+def _split_arm_env(spec) -> list[str]:
+    """把 `OPBENCH_ARM_ENV` / `--arm-env` 的原始写法拆成 `K=V` 条目。
+
+    `OPBENCH_ARM_ENV` 用空白或逗号分隔（`"OPS_V2=prompt FOO=1"`）；
+    `--arm-env` 是 argparse 的 append 列表，每条本身就是一个 `K=V`（值里可以带空格）。
+    """
+    if not spec:
+        return []
+    if isinstance(spec, str):
+        return [x for x in re.split(r"[,\s]+", spec.strip()) if x]
+    return [str(x) for x in spec if str(x).strip()]
+
+
+def parse_arm_env_item(item: str) -> tuple[str, str]:
+    """校验一条 `K=V`，返回 (key, value)。
+
+    非法 key / 保留 key / 缺 `=` 一律抛 `ValueError`，**不静默忽略**：
+    静默忽略会让"我明明传了 OPS_V2"和"没传"看起来一样，又回到这次要修的病。
+    """
+    if "=" not in str(item):
+        raise ValueError(f"非法 ARM_ENV 条目 {item!r}：缺 '='（要 K=V）")
+    key, _, val = str(item).partition("=")
+    key = key.strip()
+    val = val.strip()
+    if not _ARM_ENV_KEY.match(key):
+        raise ValueError(
+            f"非法环境变量名 {key!r}：只允许 [A-Za-z_][A-Za-z0-9_]*")
+    if key in _ARM_ENV_RESERVED:
+        raise ValueError(
+            f"{key} 由 harness 自己管理，不能用 --arm-env/OPBENCH_ARM_ENV 覆盖"
+            "（覆盖会静默破坏一臂一卡 / 预算截止 / 鉴权 / DTK 环境）")
+    if "\x00" in val:
+        raise ValueError(f"{key} 的值含 NUL 字符")
+    return key, val
+
+
+def resolve_arm_env(cli_entries=None, environ=None) -> dict[str, str]:
+    """合并 `OPBENCH_ARM_ENV`（低）与 `--arm-env`（高），返回生效 dict。
+
+    默认（两处都空）返回 `{}` —— 不注入任何额外 env。
+    """
+    src = os.environ if environ is None else environ
+    spec_cli = list(cli_entries or [])
+    if isinstance(cli_entries, str):
+        spec_cli = [cli_entries]
+    eff: dict[str, str] = {}
+    for item in _split_arm_env(src.get("OPBENCH_ARM_ENV") or ""):
+        key, val = parse_arm_env_item(item)
+        eff[key] = val
+    for item in spec_cli:
+        key, val = parse_arm_env_item(item)
+        eff[key] = val
+    return eff
+
+
+def set_arm_env(cli_entries=None, environ=None) -> dict[str, str]:
+    """解析并**替换**模块级 `ARM_ENV`（CLI 入口用）。返回生效 dict。
+
+    **不修改 `os.environ`**：额外 env 只经 `env=` / su 子 shell 的 export 进被测进程。
+    """
+    eff = resolve_arm_env(cli_entries, environ=environ)
+    ARM_ENV.clear()
+    ARM_ENV.update(eff)
+    return dict(ARM_ENV)
+
+
+def _arm_env_exports(extra: dict[str, str] | None) -> str:
+    """生成 su 子 shell 里的 `export K=V ... && ` 前缀。空 dict → 空串。
+
+    值用 `shlex.quote`：登录 shell 会重新解释这条字符串，不引就可能在空格/`;` 上炸。
+    key 已在 `parse_arm_env_item` 校验过，可安全直接拼。
+    """
+    if not extra:
+        return ""
+    import shlex
+
+    parts = [f"{k}={shlex.quote(str(extra[k]))}" for k in sorted(extra)]
+    return "export " + " ".join(parts) + " && "
+
+
+def _note_arm_env(record: dict, arm: str, extra: dict[str, str] | None) -> None:
+    """把生效的额外 env 记进 record（→ meta.json）。空也显式记 `{}`+空 transport。"""
+    eff = {str(k): str(v) for k, v in (extra or {}).items()}
+    record["arm_env"] = eff
+    if not eff:
+        record["arm_env_transport"] = ""
+        return
+    try:
+        record["arm_env_transport"] = (
+            "su-export" if _su_prefix(arm) else "subprocess-env")
+    except Exception:                       # 非 root 且臂要求换用户等
+        record["arm_env_transport"] = "unknown"
+
+
 # 题面自己写明的预算（"时间预算：30 分钟"）。低于它的预算会切掉一个
 # 本来能完成的样本，测出来的是"我们给的时间不够"而不是"agent 不行"。
 # 这类样本会污染 Δ，所以直接拒绝，而不是跑完再解释。
@@ -1240,15 +1373,22 @@ def assert_arms_comparable(task_id: str, budget_s: int, max_usd: float | None) -
 
 def run_one(task_id: str, arm: str, budget_s: int,
             max_usd: float | None = DEFAULT_MAX_USD, dry_run: bool = False,
-            device: int | None = None) -> dict:
+            device: int | None = None,
+            arm_env: dict[str, str] | None = None) -> dict:
     """跑一题一臂。
 
     `device` 是要绑的卡号。**必须显式传，不要靠 `OPBENCH_DEVICE` 环境变量**：
     多题并行时每个题一个线程，而 `os.environ` 是进程级共享的——A 线程刚写
     "5"、B 线程下一行改成 "4"，子进程绑哪张卡全看调度时序，且不会报错。
     实测（2026-11-26 10:05）三题并行，卡 5/6 上的题完全没产出。
+
+    `arm_env` 是**额外传给被测 agent** 的环境变量（attempt-67：`OPS_V2=prompt`）。
+    默认 `None` = 用模块级 `ARM_ENV`（由 CLI `--arm-env` / `OPBENCH_ARM_ENV`
+    经 `set_arm_env()` 写入）；两者都空则不注入。显式传 dict 时以它为准。
     """
     arm = arm.upper()
+    extra_env = (dict(arm_env) if arm_env is not None
+                 else (dict(ARM_ENV) if ARM_ENV else resolve_arm_env()))
     td = task_dir(task_id)
     defn = load_definition(td)
     # 统一用 definition.id 作为一等标识：目录名可能只是它的旧称。
@@ -1330,6 +1470,13 @@ def run_one(task_id: str, arm: str, budget_s: int,
         "stdout_bytes": 0,
         "stderr_bytes": 0,
     }
+    # attempt-67：额外 env 必须在**所有**返回路径都进 meta（GPU 锁被占、dry-run
+    # 也要能审计"这一轮到底给 agent 注入了什么"）。空 dict 也显式记。
+    _note_arm_env(record, arm, extra_env)
+    if extra_env:
+        print(f"[arm-env] {task_id}/{arm}: "
+              + " ".join(f"{k}={v}" for k, v in sorted(extra_env.items())),
+              flush=True)
 
     # 有 skill_version() 的臂（C=toolkit_skills, D=SkillHub）都要记版本。
     # 不记的话"这一轮看的是哪个版本的知识库"无从追溯，跨轮比较不成立。
@@ -1374,6 +1521,7 @@ def run_one(task_id: str, arm: str, budget_s: int,
                 record["status"], record["exit_code"], record["wall_time_s"] = _execute(
                     cwd, prompt, arm, budget_s, max_usd, record,
                     plugin_dir=plugin_dir, device=device,
+                    arm_env=extra_env,
                 )
                 # 结束时钟只读本臂这张卡（读整机会被空闲卡拉低）。
                 record["sclk_end_mhz"] = dcu.sclk_of_device(int(pinned))
@@ -1398,12 +1546,14 @@ def run_one(task_id: str, arm: str, budget_s: int,
                 record["status"], record["exit_code"], record["wall_time_s"] = _execute(
                     cwd, prompt, arm, budget_s, max_usd, record,
                     plugin_dir=plugin_dir, device=device,
+                    arm_env=extra_env,
                 )
             record["sclk_end_mhz"] = dcu.sclk_of_device(dev)
     else:
         record["status"], record["exit_code"], record["wall_time_s"] = _execute(
             cwd, prompt, arm, budget_s, max_usd, record,
             plugin_dir=plugin_dir, device=device,
+            arm_env=extra_env,
         )
 
     # DISPATCH-8 任务 1：A/D 的数字是 agent 手量的（detail.generated_by 为空），
@@ -1521,7 +1671,8 @@ def _sha(text: str) -> str:
 def _execute(cwd: str, prompt: str, arm: str, budget_s: int,
              max_usd: float, record: dict,
              plugin_dir: str | None = None,
-             device: int | None = None) -> tuple[str, int | None, float]:
+             device: int | None = None,
+             arm_env: dict[str, str] | None = None) -> tuple[str, int | None, float]:
     """跑 claude，**没做完就续跑**，直到有交付物或预算耗尽。
 
     返回 (status, exit_code, wall_time_s)。
@@ -1592,7 +1743,7 @@ def _execute(cwd: str, prompt: str, arm: str, budget_s: int,
 
         status, rc, wall, session_id = _execute_once(
             cwd, this_prompt, arm, int(remain), max_usd, record, cmd,
-            device=device)
+            device=device, arm_env=arm_env)
         total_wall += wall
         last_status, last_rc = status, rc
         record["resume_rounds"] = round_no + 1
@@ -1672,6 +1823,7 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
                   max_usd: float, record: dict,
                   cmd: list[str],
                   device: int | None = None,
+                  arm_env: dict[str, str] | None = None,
                   ) -> tuple[str, int | None, float, str | None]:
     """跑一次 claude。返回 (status, exit_code, wall_time_s, session_id)。
 
@@ -1679,9 +1831,20 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
 
     `device` 优先于 `OPBENCH_DEVICE` 环境变量：多题并行时后者是进程级
     共享的，会被别的线程覆盖（见 `run_one` 的说明）。
+
+    `arm_env` 是额外传给被测进程的环境变量（attempt-67：`OPS_V2=prompt`）。
+    两条注入路径都要管（见 `_execute_once` 里 su 分支的注释）：
+      * 无 su → 进 `env=`（Popen 的 env）；
+      * 有 su → 登录 shell 丢 `env=`，必须进子 shell 的 `export`。
     """
+    extra_env = (dict(arm_env) if arm_env is not None
+                 else (dict(ARM_ENV) if ARM_ENV else resolve_arm_env()))
     env = os.environ.copy()
     env.update(_load_env())
+    # 显式指定的本臂额外 env 覆盖 ENV_FILE 里的同名值（改了哪个开关一目了然）；
+    # 下面的内部变量（遥测 / 预算截止 / 绑卡）仍然优先于它（保留 key 已拒绝）。
+    if extra_env:
+        env.update(extra_env)
     # 关掉遥测/自动更新/错误上报。
     #
     # ## 为什么必须关（2026-11-26 12:12 实测）
@@ -1756,16 +1919,20 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
         )
         # 主 ENV_FILE 是 600 root，臂用户读不到 -> 复制一份给本臂（见函数注释）
         _arm_user = getattr(_arm_module(arm), "USER", "") or ""
-        _arm_env = _materialize_env_for_user(ENV_FILE, _arm_user)
-        if _arm_env != ENV_FILE:
-            _tmp_envs.append(_arm_env)
+        _arm_env_file = _materialize_env_for_user(ENV_FILE, _arm_user)
+        if _arm_env_file != ENV_FILE:
+            _tmp_envs.append(_arm_env_file)
+        # attempt-67：额外 env 必须**在子 shell 里再 export 一次** —— 登录 shell
+        # 会把 Popen 的 env= 全丢掉（2026-12-06 实测：C 臂 printenv OPS_V2 为空，
+        # 无 su 的 B 臂能看到）。放在 `_pin` 之后（保留 key 已拒绝，不会打架）。
+        _extra = _arm_env_exports(extra_env)
         inner = (
-            f"{_dtk}cd {_shq(cwd)} && set -a && . {_shq(_arm_env)} && set +a && "
+            f"{_dtk}cd {_shq(cwd)} && set -a && . {_shq(_arm_env_file)} && set +a && "
             # 硬校验：source 没进来时必须立刻失败并说清原因，
             # 不能像 2026-12-02 那样空转到 wall time（40 分钟换一个 "Not logged in"）。
             ': "${ANTHROPIC_BASE_URL:?env 没 source 进来: ANTHROPIC_BASE_URL 为空}" && '
             ': "${ANTHROPIC_AUTH_TOKEN:?env 没 source 进来: ANTHROPIC_AUTH_TOKEN 为空}" && '
-            f"{_quiet}{_pin}"
+            f"{_quiet}{_pin}{_extra}"
             f"ANTHROPIC_BASE_URL=${{ANTHROPIC_BASE_URL%/}} && "
             f"{_quote_for_shell(cmd)}"
         )
@@ -1773,6 +1940,8 @@ def _execute_once(cwd: str, prompt: str, arm: str, budget_s: int,
         env.pop("ANTHROPIC_AUTH_TOKEN", None)  # 由子 shell 自己 source
     else:
         argv = cmd
+    # 「生效」的额外 env 记进 record → meta.json（su/非 su 是两条注入路径，分开记）
+    _note_arm_env(record, arm, extra_env)
 
     stdout_path = os.path.join(cwd, "_stdout.jsonl")
     stderr_path = os.path.join(cwd, "_stderr.log")
@@ -3388,7 +3557,18 @@ def main(argv=None) -> int:
     p.add_argument("--arms", default="A,B,C")
     p.add_argument("--prepare", action="store_true", help="只展开队列，不执行")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument(
+        "--arm-env", action="append", default=None, metavar="K=V",
+        help="额外传给被测 agent 的环境变量，可重复（attempt-67："
+             "--arm-env OPS_V2=prompt）。默认不传任何额外 env；"
+             "等价写法 OPBENCH_ARM_ENV='K=V K2=V2'，--arm-env 覆盖同名项。")
     a = p.parse_args(argv)
+    # attempt-67：v2 开关要进 C 臂（su 登录 shell 会丢 env=，见模块顶部注释）。
+    # **启动即校验**：非法 key / 保留 key 现在就失败，不要跑到一半才发现没注入。
+    try:
+        set_arm_env(a.arm_env)
+    except ValueError as e:
+        p.error(str(e))
 
     if a.suite:
         arms = [x.strip() for x in a.arms.split(",") if x.strip()]
