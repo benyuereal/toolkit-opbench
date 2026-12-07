@@ -38,16 +38,16 @@ from harness.arms import c
 MINIMAL_LAYOUT = (
     "scripts/advance.py",
     "scripts/op_bootstrap.py",
-    "Plugins/ops/engine/loop.py",
-    "Plugins/ops/op-atlas/INDEX.md",
-    "Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md",
-    "Plugins/ops/skills/op-moe-layer-l1/baselines/base.json",
-    "Plugins/ops/skills/op-moe-layer-l1/knowledge/best_known.json",
-    "Plugins/ops/.claude-plugin/plugin.json",
+    "src/bearkernel/engine/loop.py",
+    "src/bearkernel/op-atlas/INDEX.md",
+    "src/bearkernel/cards/op-moe-layer-l1/knowledge/brief.md",
+    "src/bearkernel/cards/op-moe-layer-l1/baselines/base.json",
+    "src/bearkernel/cards/op-moe-layer-l1/knowledge/best_known.json",
+    "src/bearkernel/.claude-plugin/plugin.json",
 )
 
 #: 题面固定卡（CLAUDE.md 写死的卡目录；`<卡>` 占位按它替换）。
-CARD = "skill/Plugins/ops/skills/op-moe-layer-l1"
+CARD = "skill/src/bearkernel/cards/op-moe-layer-l1"
 
 _SKILL_PATH_RE = re.compile(r"skill/[A-Za-z0-9_./-]+")
 _BARE_SCRIPTS_RE = re.compile(r"(?<![\w/])scripts/[A-Za-z0-9_./-]+")
@@ -115,7 +115,7 @@ class TestClaudeMdRenderedPaths(unittest.TestCase):
                 md = f.read()
             paths = _concrete_skill_paths(md)
             # 固定集合必须被覆盖到（否则"路径都存在于空集"会假绿）
-            for required in ("skill/Plugins/ops/engine/loop.py",
+            for required in ("skill/src/bearkernel/engine/loop.py",
                              "skill/scripts/advance.py",
                              "skill/scripts/op_bootstrap.py",
                              CARD,

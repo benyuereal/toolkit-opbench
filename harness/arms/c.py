@@ -35,7 +35,7 @@ USER = "opb_c"
 SKILL_ROOT = os.environ.get("OPBENCH_SKILL_ROOT", "/workspace/toolkit_skills")
 # 副本放在 cwd 下的这个名字。CLAUDE.md 与 prompt 都引用它。
 LINK_NAME = "skill"
-PLUGIN_SUBDIR = os.path.join(LINK_NAME, "Plugins", "ops")
+PLUGIN_SUBDIR = os.path.join(LINK_NAME, "src", "bearkernel")
 
 # 落在 cwd 的 CLAUDE.md：只列清单 + 用法，**不指定"这个任务该用哪个"**。
 # 指定了就变成提示，测不出 agent 自己找 skill 的能力。
@@ -55,7 +55,7 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 它给出六步闭环的操作手册（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）。
 本题的卡另有自己的 skill：`Skill(skill="ops:op-moe-layer-l1")`（含实测起点与已知失效条件）。
 
-**卡目录是固定的**：`skill/Plugins/ops/skills/op-moe-layer-l1`。
+**卡目录是固定的**：`skill/src/bearkernel/cards/op-moe-layer-l1`。
 **禁止自建/复制卡目录**（例如把任务名当卡名建 `op-moe-layer-l1-opt`）——
 在那种目录里跑 `loop.py -C …` 会绕过卡内 candidates/force_language/性能门，
 属于无效交付，PreToolUse 门会直接拒。
@@ -105,7 +105,7 @@ L2 flush 在 event 对之外、末尾只同步一次）。
 所以：**测量要 claim，必须走 `loop.py run`**（它会写收据）。直接跑 `ab.py` 也能出数，
 但那个数没有收据，只能当 diagnostic。
 
-    python3 -I skill/Plugins/ops/engine/loop.py -C <卡> run <tag> \
+    python3 -I skill/src/bearkernel/engine/loop.py -C <卡> run <tag> \
         --deliver results/bench_std.json --report report.md
 
 **不要手写 `bench_std.json`。** 手写的会被判 `invalid:no_engine_evidence` —— 本轮 0 分。
@@ -229,12 +229,12 @@ mkdir -p runs/pmc
 
 **A. 让引擎跑**（推荐，自动满足五元组）：
 
-    python3 -I skill/Plugins/ops/engine/loop.py -C <卡> run <tag> \
+    python3 -I skill/src/bearkernel/engine/loop.py -C <卡> run <tag> \
         --bench-std results/bench_std.json --report report.md
 
 **B. 自己测完让引擎记账**（引擎不拦你用什么方法，但必须 record）：
 
-    python3 -I skill/Plugins/ops/engine/loop.py -C <卡> record --tag <名> \
+    python3 -I skill/src/bearkernel/engine/loop.py -C <卡> record --tag <名> \
         --impl "<文件>:<入口>" --ms <中位毫秒> --base-ms <基线毫秒> \
         --mode event_batched --command "<完整复跑命令>" \
         [--max-ulp <最差 ULP>] [--cosine <值>]
@@ -245,14 +245,14 @@ mkdir -p runs/pmc
 
 ## 交付前必须过审计
 
-    python3 -I skill/Plugins/ops/engine/loop.py -C <卡> claim --tag <名>
+    python3 -I skill/src/bearkernel/engine/loop.py -C <卡> claim --tag <名>
 
 五项全 ✓ 才 PASS。`report.md` 里每个耗时数字都必须有 PASS 记录支撑 ——
 没过审计的数字不要写进报告，写了也不算。
 
 ## 找哪张卡
 
-`skill/Plugins/ops/op-atlas/INDEX.md` 是按场景/族列的一览（**Bash 读它没问题**）。
+`skill/src/bearkernel/op-atlas/INDEX.md` 是按场景/族列的一览（**Bash 读它没问题**）。
 
 **没有语义相同的现成卡** → `python3 -I skill/scripts/op_bootstrap.py` 建一张。
 **「没有现成卡」不是退回无记录测量的理由** —— 你可以测，但必须 record。
@@ -267,7 +267,7 @@ mkdir -p runs/pmc
 
 最短路径（一条命令就能落账并产交付物）：
 
-    python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> run impl-a \
+    python3 -I <skill>/src/bearkernel/engine/loop.py -C <卡> run impl-a \
         --bench-std results/bench_std.json --report report.md
 
 ---
@@ -421,7 +421,7 @@ def skill_version() -> dict:
 
     这里补三件事，让「这一轮跑的是什么」可判定：
       · `dirty_files` —— 脏文件清单（截断到 20 条），能看出改的是引擎还是数据；
-      · `dirty_engine` —— 脏文件里有没有 `Plugins/ops/engine/` 或 `scripts/`，
+      · `dirty_engine` —— 脏文件里有没有 `src/bearkernel/engine/` 或 `scripts/`，
         这是**会改变判定/路由逻辑**的改动，比数据脏严重得多；
       · `head_short` —— 7 位短 hash，方便人眼比对。
 
@@ -456,8 +456,8 @@ def skill_version() -> dict:
             info["dirty_files"] = files[:20]
             info["dirty_count"] = len(files)
             info["dirty_engine"] = any(
-                f.startswith("Plugins/ops/engine/")
-                or f.startswith("Plugins/ops/hooks/")
+                f.startswith("src/bearkernel/engine/")
+                or f.startswith("src/bearkernel/hooks/")
                 or f.startswith("scripts/")
                 for f in files)
     except (OSError, subprocess.SubprocessError):
