@@ -328,7 +328,7 @@ class TestArms(unittest.TestCase):
             self.assertNotEqual(os.path.realpath(dst), os.path.realpath(c.SKILL_ROOT))
             # plugin 根必须可被 Claude Code 识别
             self.assertTrue(os.path.isfile(
-                os.path.join(dst, "Plugins", "ops", ".claude-plugin", "plugin.json")))
+                os.path.join(dst, "src", "bearkernel", ".claude-plugin", "plugin.json")))
 
     @unittest.skipUnless(os.path.isdir("/workspace/toolkit_skills"), "skill 未挂载")
     def test_c_arm_writes_claude_config(self):
@@ -348,9 +348,9 @@ class TestArms(unittest.TestCase):
             # 在本次拷贝里（相对路径解析对象是 cwd）。
             with open(os.path.join(d, "CLAUDE.md"), encoding="utf-8") as f:
                 md = f.read()
-            self.assertIn("skill/Plugins/ops/engine/loop.py", md)
+            self.assertIn("skill/src/bearkernel/engine/loop.py", md)
             self.assertTrue(os.path.isfile(
-                os.path.join(d, "skill", "Plugins", "ops", "engine", "loop.py")))
+                os.path.join(d, "skill", "src", "bearkernel", "engine", "loop.py")))
 
     @unittest.skipUnless(os.path.isdir("/workspace/toolkit_skills"), "skill 未挂载")
     def test_c_skill_version_recorded(self):
@@ -411,7 +411,7 @@ class TestClaudeMdNeutrality(unittest.TestCase):
         md = self._claude_md(c)
         # 允许且必须：loop.py（驱动）+ 入口路径 + 本题固定卡
         self.assertIn("loop.py", md)
-        self.assertIn("skill/Plugins/ops/skills/op-moe-layer-l1", md)
+        self.assertIn("skill/src/bearkernel/cards/op-moe-layer-l1", md)
         allowed = {"op-moe-layer-l1", "op-moe-layer-l1-opt"}
         import re
         op_cards = re.findall(r"\bop-[a-z]+-[a-z0-9-]+\b", md)

@@ -1608,15 +1608,15 @@ def _persist_attempt_back(arm: str, cwd: str, record: dict) -> dict:
         skill_root = os.path.realpath(str(getattr(mod, "SKILL_ROOT", "") or ""))
         if not skill_root or not os.path.isdir(skill_root):
             return {"ok": None, "why": "没有 SKILL_ROOT（该臂不做写回）"}
-        pp = os.path.join(skill_root, "Plugins", "ops", "engine", "persist.py")
+        pp = os.path.join(skill_root, "src", "bearkernel", "engine", "persist.py")
         if not os.path.isfile(pp):
             return {"ok": None, "why": "persist.py 不存在（跳过）"}
-        # attempt 里用了哪张卡：扫 skill/Plugins/ops/skills/*/
+        # attempt 里用了哪张卡：扫 skill/src/bearkernel/cards/*/
         import glob as _glob
         cards = set()
         for sub in ("runs", "knowledge", "baselines", "results"):
             for p in _glob.glob(os.path.join(
-                    cwd, "skill", "Plugins", "ops", "skills", "*", sub)):
+                    cwd, "skill", "src", "bearkernel", "cards", "*", sub)):
                 cards.add(os.path.basename(os.path.dirname(p)))
         if not cards:
             return {"ok": None, "why": "attempt 里没有卡目录"}
@@ -1627,7 +1627,7 @@ def _persist_attempt_back(arm: str, cwd: str, record: dict) -> dict:
         pmod = _ilu.module_from_spec(spec)
         spec.loader.exec_module(pmod)
         out = {}
-        _skills_root = os.path.join(skill_root, "Plugins", "ops", "skills")
+        _skills_root = os.path.join(skill_root, "src", "bearkernel", "cards")
         for name in sorted(cards):
             # ① 不是仓库卡（agent 在 attempt 里自建的副本）→ 跳过，不算失败
             if not os.path.isdir(os.path.join(_skills_root, name)):
@@ -1636,7 +1636,7 @@ def _persist_attempt_back(arm: str, cwd: str, record: dict) -> dict:
                 continue
             # ② 本卡本轮没有账本 → 没参与，跳过
             _led = _glob.glob(os.path.join(
-                cwd, "skill", "Plugins", "ops", "skills", name, "runs", "loop", "*.jsonl"))
+                cwd, "skill", "src", "bearkernel", "cards", name, "runs", "loop", "*.jsonl"))
             if not _led:
                 out[name] = {"ok": True, "skipped": [
                     {"what": "ledger", "why": "本卡本轮无账本，不写回"}]}
@@ -2155,10 +2155,10 @@ def _engine_recheck(cwd: str, record: dict) -> dict:
 
 
 def _perf_engine(cwd: str):
-    """按路径加载 `<cwd>/skill/Plugins/ops/engine/perf_targets.py`（没有返回 None）。"""
+    """按路径加载 `<cwd>/skill/src/bearkernel/engine/perf_targets.py`（没有返回 None）。"""
     import importlib.util
     import os
-    p = os.path.join(cwd, "skill", "Plugins", "ops", "engine", "perf_targets.py")
+    p = os.path.join(cwd, "skill", "src", "bearkernel", "engine", "perf_targets.py")
     if not os.path.isfile(p):
         return None
     try:
@@ -2174,7 +2174,7 @@ def _skill_card(cwd: str, record: dict):
     """本轮交付对应的卡目录（优先交付物声明的卡，再兜底唯一有账本的卡）。"""
     import json
     import os
-    base = os.path.join(cwd, "skill", "Plugins", "ops", "skills")
+    base = os.path.join(cwd, "skill", "src", "bearkernel", "cards")
     if not os.path.isdir(base):
         return None
     name = None
@@ -2216,7 +2216,7 @@ def _card_from_task_id(task: str) -> str | None:
     ## 为什么需要（R2《HARNESS-COMPAT-v2》§4 P1-b，attempt-66 前补）
 
     `tasks/moe-layer-l1-opt/task.md` 正文用 `<卡>` 占位；commit 5272bb7 改写判分
-    门槛时，把原来那行 `Plugins/ops/skills/op-moe-layer-l1/baselines/impl.py`
+    门槛时，把原来那行 `src/bearkernel/cards/op-moe-layer-l1/baselines/impl.py`
     弄丢了 → `_task_target_card()` 取不到卡名 → target-card 门**静默失效**。
     同族变体（`-opt-a/b/c/r1..r10`）题面都还留着显式路径，只有基任务丢了。
 
@@ -2233,11 +2233,11 @@ def _card_from_task_id(task: str) -> str | None:
 def _task_target_card(task: str):
     """题面（`tasks/<task>/task.md`）指定的目标卡；解析不到返回 None。
 
-    约定：题面正文里写 `<repo>/Plugins/ops/skills/<card>/...` 作为「本机已有实现」入口。
+    约定：题面正文里写 `<repo>/src/bearkernel/cards/<card>/...` 作为「本机已有实现」入口。
 
     ## 解析顺序（2026-12-06 补：`<卡>` 占位曾让门静默失效）
 
-    1. `task.md` 里的显式 `Plugins/ops/skills/op-<card>`（原逻辑，优先）；
+    1. `task.md` 里的显式 `src/bearkernel/cards/op-<card>`（原逻辑，优先）；
     2. `tasks/<task>/definition.json` 的可选 `target_card` 字段（显式、机器可读，
        schema 与校验见 `bench/data/definition.py`）；
     3. 题面只写 `<卡>` 占位 → 按 `_card_from_task_id()` 从任务 id 回推；
@@ -2259,7 +2259,7 @@ def _task_target_card(task: str):
             txt = fh.read()
     except OSError:
         pass
-    m = re.search(r"Plugins/ops/skills/(op-[A-Za-z0-9._-]+)", txt)
+    m = re.search(r"src/bearkernel/cards/(op-[A-Za-z0-9._-]+)", txt)
     if m:
         return m.group(1)
     # 显式声明字段：不用改题面正文，机器可读。
@@ -2279,7 +2279,7 @@ def _task_target_card(task: str):
             "target-card 门对 task=%r 不生效：题面只用 `<卡>` 占位，"
             "definition.json 没有 target_card 字段，任务 id 也推不出卡名。"
             "正确用法（二选一）：① task.md 写一行 "
-            "`本卡：Plugins/ops/skills/op-<card>`；"
+            "`本卡：src/bearkernel/cards/op-<card>`；"
             "② definition.json 加 \"target_card\": \"op-<card>\"。" % task,
             RuntimeWarning, stacklevel=2)
     return None
@@ -2290,7 +2290,7 @@ def enforce_target_card(arm: str, cwd: str, record: dict) -> dict:
 
     ## 为什么（真臂 attempt-14 实测，2026-12-05）
 
-    题面 `task.md` 明确指向 `Plugins/ops/skills/op-moe-layer-l1`，但 agent 自己
+    题面 `task.md` 明确指向 `src/bearkernel/cards/op-moe-layer-l1`，但 agent 自己
     挑中了同前缀的 `op-moe-layer-l1-opt-nofeed`（那是对照卡），并在它上面
     改 candidates/写实现/跑实验 —— 跑了 25 分钟也不会是本题成绩。
     引擎侧只能"提醒"（它不知道题面）；**验收必须判无效**，否则错误卡的产出
@@ -2395,8 +2395,8 @@ def _escalation_engine(cwd: str):
     """加载臂内 escalation（拿 required_language 的唯一真源）。"""
     import importlib.util
     import os
-    for rel in (("skill", "Plugins", "ops", "engine", "escalation.py"),
-                ("Plugins", "ops", "engine", "escalation.py")):
+    for rel in (("skill", "src", "bearkernel", "engine", "escalation.py"),
+                ("src", "bearkernel", "engine", "escalation.py")):
         p = os.path.join(cwd, *rel)
         if os.path.isfile(p):
             try:
@@ -2536,7 +2536,7 @@ def _annotate_stop_gate(cwd: str, record: dict) -> dict:
                               .strip("；"))
     # 仅重测 champion？
     try:
-        base = os.path.join(cwd, "skill", "Plugins", "ops", "skills",
+        base = os.path.join(cwd, "skill", "src", "bearkernel", "cards",
                             "op-moe-layer-l1", "baselines", "base.json")
         champ = json.loads(open(base, encoding="utf-8").read()).get("base")
         tags = set()

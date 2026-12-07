@@ -348,14 +348,14 @@ def stage_files(cwd: str) -> list[str]:
     # opb_c 的**全局** `~/.claude/settings.json` 声明 —— 它指向 `/tmp/opbench-skill`
     # 这份 12-01 的旧拷贝（24 skill、没有 op-moe-layer-l1、没有 gate_check）。
     # 后果实测（`--debug=hooks` 原始日志）：
-    #     Hooks: SessionStart:startup [python3 /tmp/opbench-skill/Plugins/ops/hooks/
+    #     Hooks: SessionStart:startup [python3 /tmp/opbench-skill/src/bearkernel/hooks/
     #     ops_session_start.py] (plugin ops@dcu-toolkit-marketplace) finished status 0
     # 注入给 agent 的是旧引擎路径，且它指向**共享副本**：真按它跑 loop.py，
     # 账本会写到共享副本里，而不是本 attempt 的 cwd → loop-evidence 门永远不过。
     #
     # 修法：把 marketplace 就地声明在臂的 `.claude/settings.local.json` 里，
     # source.path 指向本臂 cwd 下的 `skill/` 副本。这样：
-    #   * CLAUDE_PLUGIN_ROOT = <cwd>/skill/Plugins/ops —— 每个 attempt 自己那份，
+    #   * CLAUDE_PLUGIN_ROOT = <cwd>/skill/src/bearkernel —— 每个 attempt 自己那份，
     #     `skill_version()` 记录的 git HEAD 与它逐字节一致，可复现；
     #   * 全局配置清空（`{}`）、旧副本归档，A 臂（另一 unix 用户）本来就不读它，
     #     B/D 臂也不装插件 —— 三臂的隔离边界不变；
@@ -363,7 +363,7 @@ def stage_files(cwd: str) -> list[str]:
     #     之前另挂 gate_check.py 会造成两个 PreToolUse hook 同时 fire）。
     #
     # 2026-12-02 实测：settings 里同时给这两项后，`--debug=hooks` 显示
-    #   SessionStart:startup [python3 <cwd>/skill/Plugins/ops/hooks/ops_session_start.py]
+    #   SessionStart:startup [python3 <cwd>/skill/src/bearkernel/hooks/ops_session_start.py]
     # 且 PreToolUse 只有 ops_gate 一条。
     claude_dir = os.path.join(cwd, ".claude")
     os.makedirs(claude_dir, exist_ok=True)

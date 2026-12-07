@@ -83,9 +83,9 @@ ALIAS_FILES = ("definition.json", "task.md", "workload.jsonl", "reference.py")
 
 # ── 代码指纹：跑批中途任何人 commit/改机制文件都要立刻停（同一份代码是基线前提）
 CODE_GLOBS = {
-    "skill": ("Plugins/ops/engine/*.py", "Plugins/ops/hooks/*.py",
-              "Plugins/ops/skills/op-moe-layer-l1/candidates.yaml",
-              "Plugins/ops/skills/op-moe-layer-l1/bench/ab.py"),
+    "skill": ("src/bearkernel/engine/*.py", "src/bearkernel/hooks/*.py",
+              "src/bearkernel/cards/op-moe-layer-l1/candidates.yaml",
+              "src/bearkernel/cards/op-moe-layer-l1/bench/ab.py"),
     "opbench": ("harness/launch.py", "harness/arms/c.py", "harness/measure_spec.py",
                 "tasks/moe-layer-l1-opt/definition.json", "tasks/moe-layer-l1-opt/task.md"),
 }
@@ -109,7 +109,7 @@ def code_fingerprint() -> dict:
         root = CODE_REPOS[repo]
         for pat in pats:
             for p in sorted(glob.glob(os.path.join(root, pat))):
-                # 2026-12-03 lead 授权：writeback 会新建 Plugins/ops/engine/persist.py，
+                # 2026-12-03 lead 授权：writeback 会新建 src/bearkernel/engine/persist.py，
                 # 它不在运行路径上（loop.py 不 import persist），只按"新增文件"处理：
                 # 不计入机制指纹，避免下一批自检把它误判成"机制代码变了"而中止。
                 if os.path.basename(p) == "persist.py":
@@ -146,7 +146,7 @@ def snapshot_source_state() -> dict:
         root = "/workspace/toolkit_skills"
     out = {"root": root}
     for rel in ("memory/ledger.jsonl",
-                "Plugins/ops/skills/op-moe-layer-l1/knowledge/best_known.json"):
+                "src/bearkernel/cards/op-moe-layer-l1/knowledge/best_known.json"):
         p = os.path.join(root, rel)
         try:
             out[rel] = {"bytes": os.path.getsize(p), "sha256": _sha256(p)[:12]}
@@ -670,8 +670,8 @@ def snapshot(alias: str, snapdir: str, say) -> dict:
             d = os.path.join(ev, rel)
             os.makedirs(os.path.dirname(d), exist_ok=True)
             shutil.copy2(s, d)
-    for pat, sub in (("skill/Plugins/ops/skills/op-*/runs/receipts/*.json", "receipts"),
-                     ("skill/Plugins/ops/skills/op-*/runs/loop/*.jsonl", "ledger")):
+    for pat, sub in (("skill/src/bearkernel/cards/op-*/runs/receipts/*.json", "receipts"),
+                     ("skill/src/bearkernel/cards/op-*/runs/loop/*.jsonl", "ledger")):
         for p in glob.glob(os.path.join(att, pat)):
             d = os.path.join(ev, sub, os.path.basename(p))
             os.makedirs(os.path.dirname(d), exist_ok=True)
@@ -760,7 +760,7 @@ def collect_receipts(att: str) -> list:
     seen = set()
     out = []
     pats = [
-        os.path.join(att, "skill", "Plugins", "ops", "skills", "op-*",
+        os.path.join(att, "skill", "src", "bearkernel", "cards", "op-*",
                      "runs", "receipts", "*.json"),
         os.path.join(att, "**", "runs", "receipts", "*.json"),
     ]
@@ -780,7 +780,7 @@ def collect_receipts(att: str) -> list:
 
 
 def ledger_lines(att: str) -> int:
-    paths = glob.glob(os.path.join(att, "skill", "Plugins", "ops", "skills",
+    paths = glob.glob(os.path.join(att, "skill", "src", "bearkernel", "cards",
                                    "op-*", "runs", "loop", "*.jsonl"))
     if not paths:
         paths = glob.glob(os.path.join(att, "skill", ".artifacts", "*", "*",
@@ -832,7 +832,7 @@ def collect_state_evidence(att: str, start_ts: float = None) -> dict:
     文件（= 上一轮痕迹），从而回答"每次是从 0 开始还是接着上次"。
     """
     cards = sorted(glob.glob(os.path.join(
-        att, "skill", "Plugins", "ops", "skills", "op-moe-layer-l1*")))
+        att, "skill", "src", "bearkernel", "cards", "op-moe-layer-l1*")))
     card = cards[0] if cards else None
     ev = {"card": os.path.basename(card) if card else None,
           "source_snapshot": SOURCE_SNAPSHOT or None,
@@ -1088,7 +1088,7 @@ def evaluate_rep(rep: int, alias: str, device, proc: dict, snap: dict,
         expected = None
         if card:
             expected = _bench_measure_mode(os.path.join(
-                att, "skill", "Plugins", "ops", "skills", card,
+                att, "skill", "src", "bearkernel", "cards", card,
                 "candidates.yaml"))
         receipt_rows.append({"path": r["path"], "card": card, "mode": mode,
                              "expected": expected})

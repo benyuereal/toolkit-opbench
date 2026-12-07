@@ -25,7 +25,7 @@ def _write(cwd, doc):
 
 def test_engine_generated_is_recorded(cwd):
     _write(cwd, {"impl": "impl.py:gemm",
-                 "detail": {"generated_by": "Plugins/ops/engine/loop.py::write_bench_std"},
+                 "detail": {"generated_by": "src/bearkernel/engine/loop.py::write_bench_std"},
                  "caliber": {"sha256": "x"}, "code": {"impl_sha256": "y"},
                  "env": {"sclk_mhz": 1200}, "window": {"contention": "clean"},
                  "denominator": {"variant": "lightop"}})

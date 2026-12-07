@@ -35,7 +35,7 @@ def _write(cwd, body):
 ENGINE_BODY = {
     "task": "x",
     "shapes": [{"uuid": "s", "median_ms": 0.1}],
-    "detail": {"generated_by": "Plugins/ops/engine/loop.py::write_bench_std"},
+    "detail": {"generated_by": "src/bearkernel/engine/loop.py::write_bench_std"},
 }
 HAND_BODY = {"task": "x", "shapes": [{"uuid": "s", "median_ms": 0.2}], "detail": {}}
 
@@ -65,7 +65,7 @@ class TestEngineEvidence(unittest.TestCase):
         rec = {"status": "ok"}
         out = L.enforce_engine_deliverable("C", self.cwd, rec)
         self.assertEqual(out["status"], "ok")
-        self.assertTrue(out["engine_evidence"]["generated_by"].startswith("Plugins/ops/engine/"))
+        self.assertTrue(out["engine_evidence"]["generated_by"].startswith("src/bearkernel/engine/"))
 
     def test_other_arms_untouched(self):
         """A/D 臂没有引擎，不该受影响。"""

@@ -31,7 +31,7 @@ def _cwd(tmp_path, blocks=None, champ=None, tags=()):
     (cwd / ".claude").mkdir(parents=True)
     if blocks is not None:
         (cwd / ".claude/ops_stop_blocks").write_text(str(blocks), encoding="utf-8")
-    card = cwd / "skill/Plugins/ops/skills/op-moe-layer-l1"
+    card = cwd / "skill/src/bearkernel/cards/op-moe-layer-l1"
     (card / "baselines").mkdir(parents=True)
     if champ:
         (card / "baselines/base.json").write_text(

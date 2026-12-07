@@ -40,12 +40,12 @@ CARD = "op-x"
 def _mk(tmp_path, required="hip", moe_ops="// TODO(agent): kernel\n",
         lightop="raise NotImplementedError('todo')\n", ledger=None):
     cwd = tmp_path / "attempt"
-    eng = cwd / "skill/Plugins/ops/engine"
+    eng = cwd / "skill/src/bearkernel/engine"
     eng.mkdir(parents=True)
     (eng / "escalation.py").write_text(
         "def escalation_report(card):\n"
         "    return {'required_language': %r}\n" % required, encoding="utf-8")
-    card = cwd / "skill/Plugins/ops/skills" / CARD
+    card = cwd / "skill/src/bearkernel/cards" / CARD
     (card / "kernels").mkdir(parents=True)
     (card / "baselines").mkdir(parents=True)
     (card / "runs/loop").mkdir(parents=True)

@@ -16,13 +16,13 @@ agent 却挑了同前缀的对照卡 `op-moe-layer-l1-opt-nofeed`，在它上面
 ## ④ 的来龙去脉（attempt-66 的前置补丁）
 
 `tasks/moe-layer-l1-opt/task.md` 在 commit 5272bb7 改写门槛文案时，把原来那行
-`Plugins/ops/skills/op-moe-layer-l1/baselines/impl.py` 弄丢了，正文只剩 `<卡>` 占位。
-旧实现只用正则从 task.md 抽 `Plugins/ops/skills/(op-...)`，取不到 → `target=None`
+`src/bearkernel/cards/op-moe-layer-l1/baselines/impl.py` 弄丢了，正文只剩 `<卡>` 占位。
+旧实现只用正则从 task.md 抽 `src/bearkernel/cards/(op-...)`，取不到 → `target=None`
 → **target-card 门对本题静默失效**；而仓库里还有诱饵卡 `op-moe-layer-l1-opt-nofeed`
 （attempt-14 跑错的正是这类同前缀卡）。
 
 现在的解析顺序（本文件逐项钉住）：
-1. `task.md` 里的显式 `Plugins/ops/skills/op-<card>`（原逻辑，不变）；
+1. `task.md` 里的显式 `src/bearkernel/cards/op-<card>`（原逻辑，不变）；
 2. `tasks/<task>/definition.json` 的可选 `target_card` 字段（显式、机器可读）；
 3. 题面含 `<卡>` 占位时，按任务 id 约定回推：`<base>-opt[-变体]` → `op-<base>`；
 4. 都解析不到 → 返回 None，但**必须告警并给正确用法**（不许静默把门关掉）。
@@ -131,7 +131,7 @@ class TestTargetCardResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._fixture(
                 tmp, "moe-layer-l1-opt",
-                "本机已有实现：`Plugins/ops/skills/op-moe-layer-l1/baselines/impl.py`\n"
+                "本机已有实现：`src/bearkernel/cards/op-moe-layer-l1/baselines/impl.py`\n"
                 "还有 `<卡>/runs/loop/*.jsonl`。\n")
             self.assertEqual(self._resolve(root, "moe-layer-l1-opt"),
                              "op-moe-layer-l1")
@@ -140,7 +140,7 @@ class TestTargetCardResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._fixture(
                 tmp, "moe-layer-l1-opt",
-                "`Plugins/ops/skills/op-real-card/baselines/impl.py`\n",
+                "`src/bearkernel/cards/op-real-card/baselines/impl.py`\n",
                 {"id": "moe-layer-l1-opt", "target_card": "op-declared-card"})
             self.assertEqual(self._resolve(root, "moe-layer-l1-opt"),
                              "op-real-card")

@@ -28,7 +28,7 @@ import harness.launch as L
 
 def _write_ledger(cwd, records, name="20261206.jsonl", card="op-x"):
     """按引擎真实布局写一本账：<cwd>/skill/.../<card>/runs/loop/<name>.jsonl。"""
-    d = os.path.join(cwd, "skill", "Plugins", "ops", "skills", card,
+    d = os.path.join(cwd, "skill", "src", "bearkernel", "cards", card,
                      "runs", "loop")
     os.makedirs(d, exist_ok=True)
     p = os.path.join(d, name)

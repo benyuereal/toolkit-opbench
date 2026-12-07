@@ -32,9 +32,33 @@ ramp 之后 hy-smi 读到的稳定档位是 **level 5 = 1200 MHz**（空闲 600 
 from functools import lru_cache
 import os
 
-UPSTREAM = (
-    "/workspace/toolkit_skills/Plugins/ops/skills/op-roofline/constants.yaml"
+#: constants 上游路径的候选（按顺序探测）。
+#:
+#: 2026-12-07：tookit-skills 删除了 `Plugins/ops`（main 50a4bbfc），算子优化唯一
+#: 位置改为 `src/bearkernel/`。这里保留多候选而不是单一路径，原因有二：
+#:   1) 迁移期新旧布局并存时都能跑（真臂在不同 commit 上验证）；
+#:   2) 下次目录调整只需在表里加一行，不必再改逻辑。
+_UPSTREAM_CANDIDATES = (
+    # 新布局（current）
+    "/workspace/toolkit_skills/src/bearkernel/skills/op-roofline/constants.yaml",
+    # 旧布局（迁移前；保留以兼容旧 commit 上的真臂验证）
+    "/workspace/toolkit_skills/Plugins/ops/skills/op-roofline/constants.yaml",
 )
+
+
+def _resolve_upstream() -> str:
+    """返回第一个存在的候选；都不存在时**返回第一个**（让下游报出明确缺失路径）。
+
+    不在这里 raise：缺失信息由 `load_constants()` 的调用方统一报错（它们已经有
+    「峰值唯一来源缺失，不许编默认值」的判据），这里只负责选路径。
+    """
+    for cand in _UPSTREAM_CANDIDATES:
+        if os.path.isfile(cand):
+            return cand
+    return _UPSTREAM_CANDIDATES[0]
+
+
+UPSTREAM = _resolve_upstream()
 # 只允许引用这三类，不许混
 KINDS = ("peak_nominal", "peak_achievable", "impl_measured")
 
