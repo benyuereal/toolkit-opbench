@@ -43,7 +43,7 @@ skill 都在 `{plugin}/skills/` 下，每个子目录是一个 skill，目录里
 
 ## 本机事实
 
-gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / nvidia-smi / K100）。
+gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / K100）。
 """
 
 

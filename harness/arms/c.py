@@ -283,7 +283,7 @@ mkdir -p runs/pmc
 
 ## 本机事实
 
-gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / nvidia-smi / K100）。
+gfx938 DCU。时钟/占用查 `hy-smi`（**不是** rocprof / K100）。
 """
 
 
