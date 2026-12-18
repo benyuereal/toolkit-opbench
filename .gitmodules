@@ -1,0 +1,4 @@
+[submodule "kernelbench"]
+	path = kernelbench
+	url = git@github.com:benyuereal/kernelbench.git
+	branch = main

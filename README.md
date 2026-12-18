@@ -193,3 +193,21 @@ python3 -m harness.collect --runs $RUNS_ROOT --out reports/  # 6 出报告
 新手按这个顺序：`README` → `docs/design.md`（为什么测增益）→ `docs/ARCHITECTURE.md`（模块与数据流）→ `docs/format.md`（怎么写题）→ `docs/workflow.md`（怎么跑）。
 
 只想知道「这套东西值不值」，直接看 `reports/`。
+
+---
+
+## 十、Hygon KernelBench 站点
+
+站点是独立仓库 [`benyuereal/kernelbench`](https://github.com/benyuereal/kernelbench)，在 `kernelbench/` 以 **git submodule** 挂在本仓库（`.gitmodules`，指针固定到站点 commit）。
+
+- 29 道 kernel / 74 workloads / 4 collections（moe 19 · gemm 2 · attention 3 · norm-quant 5）；12 可评分，17 `sol_is_dummy`
+- FastAPI 22 路由 + 原生 JS SPA + MongoDB（18 集合）；seed 直接读本仓 `tasks/`、`baselines/`、roofline 常数
+- 启动 / 重建 / 缺口：见 `kernelbench/README.md`
+
+```bash
+git clone --recurse-submodules git@github.com:benyuereal/toolkit-opbench.git
+# 已有 clone：
+git submodule update --init --recursive
+# 站点仓推了新 commit 后，把指针跟上：
+git submodule update --remote --merge kernelbench
+```
