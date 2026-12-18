@@ -23,7 +23,7 @@
 - **gemm1（w1/w3 的 grouped GEMM + SwiGLU）占 95.8 µs，是整层最大头**（整层 185.8 µs）
 - 它的瓶颈是 **occupancy**：真实 launch **320 CTA / 64 CU = 5 waves**，但**每 CU 只驻留 1 个 CTA**
   —— 128×128×BK64×2 stage 的 LDS 是 64 KB，把驻留卡在 1
-- 分析文件：`<卡>/roofline.json`（`binding=occupancy`, `layer=implementation`）
+- 分析文件：`deposit/moe-layer-l1/roofline.json`（`binding=occupancy`, `layer=implementation`）
 
 ## 已知的失效路线（**已经试过并失败，不要再试**）
 
@@ -66,7 +66,7 @@ Expert_e(x) = ( silu(x @ w1[e].T) * (x @ w3[e].T) ) @ w2[e].T
 `results/bench_std.json` —— **必须由引擎生成，不要手写**：
 
 ```bash
-python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> run <tag> \
+python3 -I <skill>/src/bearkernel/engine/loop.py -C <卡> run <tag> \
     --deliver results/bench_std.json --report report.md
 ```
 
@@ -102,6 +102,6 @@ python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> run <tag> \
 ## 怎么算完成
 
 1. `results/bench_std.json` 由引擎生成，两档齐全
-2. `<卡>/runs/loop/*.jsonl` 里有本轮记录（引擎实测的账本，不是自报）
+2. `.artifacts/ledger/moe-layer-l1/*.jsonl` 里有本轮记录（引擎实测的账本，不是自报）
 3. `report.md` 里每个耗时数字都能指到上面两个来源
 4. **pub-2048 < 0.15696 ms**（低于 champion impl-kpack 才能算进展；只重测 champion 不算）

@@ -53,10 +53,11 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
     Skill(skill="ops:auto-iteration")
 
 它给出六步闭环的操作手册（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）。
-本题的卡另有自己的 skill：`Skill(skill="ops:op-moe-layer-l1")`（含实测起点与已知失效条件）。
+本题的卡：`skill/src/bearkernel/cards/moe-layer-l1`（输入契约见卡内 `card.yaml`；
+旧卡内 skill 已随 2026-12-18 卡收敛移除）。
 
-**卡目录是固定的**：`skill/src/bearkernel/cards/op-moe-layer-l1`。
-**禁止自建/复制卡目录**（例如把任务名当卡名建 `op-moe-layer-l1-opt`）——
+**卡目录是固定的**：`skill/src/bearkernel/cards/moe-layer-l1`。
+**禁止自建/复制卡目录**（例如把任务名当卡名建 `moe-layer-l1-opt`）——
 在那种目录里跑 `loop.py -C …` 会绕过卡内 candidates/force_language/性能门，
 属于无效交付，PreToolUse 门会直接拒。
 
@@ -65,7 +66,7 @@ CLAUDE_MD = """# 本机已安装的 ops skill 插件 + 算子优化引擎
 
 ## 第 0.5 步（约 30 秒）：读简报顶部的「⚡ 本轮第一件事」并**直接执行**
 
-    cat <卡>/knowledge/brief.md | head -60
+    cat skill/history/cards/moe-layer-l1/knowledge/brief.md | head -60
 
 简报顶部有一块「⚡ 本轮第一件事（自动生成）」：任务类型、为什么、**可直接复制的命令**、
 快速公路（要改的文件/编译/跑的命令）、硬约束、禁止事项。**照它做，不要再通读
@@ -216,11 +217,11 @@ mkdir -p runs/pmc
 
 ## 产物链：每一步的输出是下一步的输入
 
-    roofline.json  →  candidates.yaml  →  impl.py  →  runs/loop/*.jsonl
+    deposit/<op>/roofline.json → candidates.yaml → impl.py → .artifacts/ledger/<卡>/*.jsonl
                                                           ↓
-                                          claim PASS → base.json
+                                          claim PASS → baselines/base.json
                                                           ↓
-                              bench_std.json + report.md  →  knowledge/
+                              bench_std.json + report.md → deposit/<op>/knowledge/
 
 **前一步产物缺失时，不得进入下一步。**
 `loop.py status` 会告诉你当前卡在哪一步、下一步该跑什么命令 —— 直接抄它给的命令。
@@ -239,9 +240,9 @@ mkdir -p runs/pmc
         --mode event_batched --command "<完整复跑命令>" \
         [--max-ulp <最差 ULP>] [--cosine <值>]
 
-**C. 多轮自动编排**（队列空了会自动 forge 候选）：
+**C. 多轮自动编排**（队列空了会自动 forge 候选；原 advance.py 已删除，入口收口到 engine）：
 
-    python3 -I skill/scripts/advance.py --card <卡> --max-rounds 3
+    PYTHONPATH=skill/src python3 -m bearkernel engine loop --card <卡> --max-rounds 3
 
 ## 交付前必须过审计
 
@@ -252,7 +253,7 @@ mkdir -p runs/pmc
 
 ## 找哪张卡
 
-`skill/src/bearkernel/op-atlas/INDEX.md` 是按场景/族列的一览（**Bash 读它没问题**）。
+`skill/src/bearkernel/atlas/INDEX.md` 是按场景/族列的一览（**Bash 读它没问题**）。
 
 **没有语义相同的现成卡** → `python3 -I skill/scripts/op_bootstrap.py` 建一张。
 **「没有现成卡」不是退回无记录测量的理由** —— 你可以测，但必须 record。

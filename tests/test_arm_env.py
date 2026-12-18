@@ -12,7 +12,8 @@ C 臂带独立用户，走 `su - opb_c -c`。登录 shell **重置环境**，`su
     B 臂（无 su）     : OPS_V2=prompt    ← env= 直接生效
 
 因此修法有两条硬约束，本文件逐条钉住：
-  ① 默认（不给 flag/env）**不注入任何额外 env**，行为与改动前一致；
+  ① 默认（不给 flag/env）只注入 `OPS_FEAS_GUARD=1`（2026-12-07 attempt-80 止损；
+     显式 `OPS_FEAS_GUARD=0` 可覆盖），其余不注入任何额外 env；
   ② su 路径必须在**子 shell 里显式 export**，不能只靠 env=。
 另加两条审计要求：③ 生效值记进 record（→ meta.json）；④ 不泄漏到
 执行器自身 `os.environ` / 别的 arm 进程 / 复测脚本。
@@ -26,6 +27,9 @@ import unittest
 from unittest import mock
 
 import harness.launch as L
+
+#: 2026-12-07 attempt-80 止损（业主批准）：resolve_arm_env 默认注入的可行性预检开关。
+_GUARD = {"OPS_FEAS_GUARD": "1"}
 
 
 def _user_exists(name: str) -> bool:
@@ -63,33 +67,39 @@ class _ArmEnvBase(unittest.TestCase):
 
 
 class TestParse(_ArmEnvBase):
-    def test_default_is_empty(self):
+    def test_default_is_feas_guard(self):
+        """默认只注入 OPS_FEAS_GUARD=1；显式条目仍可覆盖它。"""
         with mock.patch.dict(os.environ, {"OPBENCH_ARM_ENV": ""}, clear=False):
-            self.assertEqual(L.set_arm_env(None), {})
-            self.assertEqual(L.ARM_ENV, {})
+            self.assertEqual(L.set_arm_env(None), dict(_GUARD))
+            self.assertEqual(L.ARM_ENV, dict(_GUARD))
             self.assertEqual(L._arm_env_exports({}), "")
+
+    def test_explicit_guard_overrides_default(self):
+        self.assertEqual(L.resolve_arm_env(["OPS_FEAS_GUARD=0"], environ={}),
+                         {"OPS_FEAS_GUARD": "0"})
 
     def test_env_var_list_parsed(self):
         with mock.patch.dict(
                 os.environ, {"OPBENCH_ARM_ENV": "OPS_V2=prompt FOO=1"}, clear=False):
             self.assertEqual(L.set_arm_env(None),
-                             {"OPS_V2": "prompt", "FOO": "1"})
+                             {**_GUARD, "OPS_V2": "prompt", "FOO": "1"})
 
     def test_env_var_comma_separated(self):
         with mock.patch.dict(
                 os.environ, {"OPBENCH_ARM_ENV": "OPS_V2=next,BAR=2"}, clear=False):
-            self.assertEqual(L.set_arm_env(None), {"OPS_V2": "next", "BAR": "2"})
+            self.assertEqual(L.set_arm_env(None),
+                             {**_GUARD, "OPS_V2": "next", "BAR": "2"})
 
     def test_cli_overrides_env_var(self):
         """--arm-env 覆盖 OPBENCH_ARM_ENV 同名项，其余保留。"""
         with mock.patch.dict(
                 os.environ, {"OPBENCH_ARM_ENV": "OPS_V2=shadow FOO=1"}, clear=False):
             eff = L.set_arm_env(["OPS_V2=prompt"])
-        self.assertEqual(eff, {"OPS_V2": "prompt", "FOO": "1"})
+        self.assertEqual(eff, {**_GUARD, "OPS_V2": "prompt", "FOO": "1"})
 
     def test_empty_value_allowed(self):
         self.assertEqual(L.resolve_arm_env(["EMPTY="], environ={}),
-                         {"EMPTY": ""})
+                         {**_GUARD, "EMPTY": ""})
 
     def test_invalid_entries_refused(self):
         for bad in ("NOEQ", "1BAD=x", "=x", "A-B=x"):
@@ -115,7 +125,7 @@ class TestParse(_ArmEnvBase):
     def test_set_arm_env_does_not_touch_os_environ(self):
         os.environ.pop("OPS_V2", None)
         L.set_arm_env(["OPS_V2=prompt"])
-        self.assertEqual(L.ARM_ENV, {"OPS_V2": "prompt"})
+        self.assertEqual(L.ARM_ENV, {**_GUARD, "OPS_V2": "prompt"})
         self.assertNotIn("OPS_V2", os.environ)
 
     def test_note_arm_env_records_empty_and_transport(self):
@@ -150,10 +160,10 @@ class TestExecuteOnceTransport(_ArmEnvBase):
                             device=None, arm_env=arm_env)
         return self._read(cwd, "_stdout.jsonl"), rec
 
-    def test_default_no_extra_env(self):
+    def test_default_is_feas_guard_only(self):
         out, rec = self._run(None)
         self.assertIn("<unset>", out)
-        self.assertEqual(rec["arm_env"], {})
+        self.assertEqual(rec["arm_env"], dict(_GUARD))
 
     def test_subprocess_env_visible(self):
         out, rec = self._run({"OPS_V2": "prompt"})
@@ -226,7 +236,7 @@ class TestCli(_ArmEnvBase):
                          "--budget", "600", "--dry-run",
                          "--arm-env", "OPS_V2=prompt"])
         self.assertEqual(rc, 0)
-        self.assertEqual(L.ARM_ENV, {"OPS_V2": "prompt"})
+        self.assertEqual(L.ARM_ENV, {**_GUARD, "OPS_V2": "prompt"})
         self.assertEqual(run_one.call_args.args[:2], ("moe-asm-fmoe-l5", "C"))
 
     def test_cli_invalid_reserved_exits_2(self):
@@ -241,7 +251,7 @@ class TestCli(_ArmEnvBase):
                 mock.patch.object(L, "run_one", return_value={"status": "ok"}):
             L.main(["--task", "moe-asm-fmoe-l5", "--arm", "C",
                     "--budget", "600", "--dry-run"])
-        self.assertEqual(L.ARM_ENV, {"OPS_V2": "next"})
+        self.assertEqual(L.ARM_ENV, {**_GUARD, "OPS_V2": "next"})
 
 
 if __name__ == "__main__":

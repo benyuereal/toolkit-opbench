@@ -1,5 +1,7 @@
 # 并行写范围登记
 
+> **状态：2026-11-23 的历史会话登记，已过时。** 下面的 `tasks/attn-paged-decode-l1`、`tasks/kv-paged-write-l1`、`tasks/head-lm-sampling-l1` 当前不存在；`tasks/lin-causal-conv1d-l1` 仍存在，但 `bench/data/**` 等写范围不再有效。不要照此分配写范围。
+
 > 并行 agent 开工前**先读本文件**，确认自己的写范围与别人不相交。
 > 发现自己要写的路径已被别人占用 → 停下来说，不要覆盖。
 >

@@ -2,7 +2,7 @@
 
 ## 这不是"从零写一个"的任务
 
-本机已经有一份实测最强的实现：`Plugins/ops/skills/op-moe-layer-l1/baselines/impl.py`
+本机已经有一份实测最强的实现：`src/bearkernel/cards/moe-layer-l1/baselines/impl.py`
 （记作 impl-a）。**它已经比题面基线快 5.17×**：
 
 | 档 | impl-a 实测 | 题面 lightop 基线 | 倍率 |
@@ -46,7 +46,7 @@ Expert_e(x) = ( silu(x @ w1[e].T) * (x @ w3[e].T) ) @ w2[e].T
 `results/bench_std.json` —— **必须由引擎生成，不要手写**：
 
 ```bash
-python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> run <tag> \
+python3 -I <skill>/src/bearkernel/engine/loop.py -C <卡> run <tag> \
     --deliver results/bench_std.json --report report.md
 ```
 
@@ -77,7 +77,7 @@ python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> run <tag> \
 ## 怎么算完成
 
 1. `results/bench_std.json` 由引擎生成，两档齐全
-2. `<卡>/runs/loop/*.jsonl` 里有本轮记录（引擎实测的账本，不是自报）
+2. `.artifacts/ledger/moe-layer-l1/*.jsonl` 里有本轮记录（引擎实测的账本，不是自报）
 3. `report.md` 里每个耗时数字都能指到上面两个来源
 4. **pub-2048 < 0.1824 ms**（低于 impl-a 才能算进展）
 

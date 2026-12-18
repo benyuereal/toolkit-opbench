@@ -7,7 +7,7 @@
 | **ratio** | `T_b / T_k` | **主指标，比三臂高下** | 不饱和，能区分"快一点"和"快很多" |
 | sol_like | `1/(1+(T_k-T_sol)/(T_b-T_sol))` | 报告里给人看 | 0.5 = 与基线持平，1 = 光速；**但在高分处饱和，不能拿来比高下** |
 
-`T_b` = 基线（存档在 `baselines/<id>.json`），`T_k` = 被测实现，`T_sol` = 我们的 roofline 地板（用 `constants.yaml` + `bench/hw/constants.py` 算）。
+`T_b` = 基线（存档在 `baselines/<id>.json`），`T_k` = 被测实现，`T_sol` = 我们的 roofline 地板（`bench/hw/constants.py` 从 `/workspace/tookit-skills/src/bearkernel/skills/roofline/constants.yaml` 读三类峰值）。
 
 **两条铁律**
 

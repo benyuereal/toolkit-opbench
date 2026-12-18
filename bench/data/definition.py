@@ -9,6 +9,7 @@
 """
 from dataclasses import dataclass, field
 import json
+import re
 from typing import Any, Literal
 
 KINDS = ("kernel", "judgment")
@@ -278,11 +279,15 @@ def validate(d: dict) -> list[str]:
     # 空/拼错会让门静默失效，所以这里严格校验，不许"写了但形状不对"。
     target_card = d.get("target_card")
     if target_card is not None:
-        if not isinstance(target_card, str) or \
-                not target_card.strip().startswith("op-"):
+        # 2026-12-07：tookit-skills 的 18 张卡去掉了 `op-` 前缀（卡名 = `moe-layer-l1`）。
+        # 新卡名与旧 `op-<卡名>` 都合法（旧名只作兼容别名，比较时由 harness 归一）；
+        # 空串 / 空卡名 / 带路径分隔符 / 非字符串一律拒——否则 target-card 门静默失效。
+        tc = target_card.strip() if isinstance(target_card, str) else ""
+        if (not isinstance(target_card, str) or not tc
+                or not re.fullmatch(r"(?:op-)?[A-Za-z0-9][A-Za-z0-9._-]*", tc)):
             problems.append(
-                "target_card 必须是 `op-<卡名>` 形式的非空字符串"
-                "（harness 用它判「跑错卡」）"
+                "target_card 必须是卡名（如 `moe-layer-l1`；旧 `op-<卡名>` 兼容），"
+                "非空字符串（harness 用它判「跑错卡」）"
             )
     return problems
 

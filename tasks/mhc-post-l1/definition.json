@@ -5,7 +5,7 @@
   "tier": "L1",
   "precision": ["bfloat16"],
   "axes": {
-    "M": {"type": "var", "domain": {"values": [1024, 4096, 16384]}},
+    "M": {"type": "var", "domain": {"values": [1024, 4096, 8192, 16384]}},
     "H": {"type": "const", "value": 4096},
     "HC": {"type": "const", "value": 4},
     "NCMB": {"type": "const", "value": 16}

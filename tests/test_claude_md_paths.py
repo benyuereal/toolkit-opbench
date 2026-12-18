@@ -15,6 +15,10 @@ agent 照抄会失败并浪费回合（SessionStart hook 注入的路径是对�
 但那不是让坏路径留在提示里的理由）。模板是静态文本，光读代码看不出死，
 必须在「渲染 + staging」之后把每个相对路径落到磁盘上验证。
 
+2026-12-18 tookit-skills 二次改布局（卡名去 `op-` 前缀、`op-atlas` → `atlas`、
+`advance.py` 删除、brief 归档到 `history/cards/<卡>/knowledge/`）后，
+同一道守卫再次抓到 4 条死路径；夹具与 `CARD` 随真实树一起更新。
+
 ## 判据（两层）
 
 1) 渲染文本里不许出现**裸** `scripts/...` —— staged 副本整个在 `skill/` 下，
@@ -36,18 +40,17 @@ from harness.arms import c
 #: 故意只放"CLAUDE.md 指向的东西"，不放别的东西 —— 模板新增路径时这里不会
 #: 自动通过，必须人工确认后加行，防止测试变成自证。
 MINIMAL_LAYOUT = (
-    "scripts/advance.py",
     "scripts/op_bootstrap.py",
     "src/bearkernel/engine/loop.py",
-    "src/bearkernel/op-atlas/INDEX.md",
-    "src/bearkernel/cards/op-moe-layer-l1/knowledge/brief.md",
-    "src/bearkernel/cards/op-moe-layer-l1/baselines/base.json",
-    "src/bearkernel/cards/op-moe-layer-l1/knowledge/best_known.json",
+    "src/bearkernel/atlas/INDEX.md",
+    "src/bearkernel/cards/moe-layer-l1/card.yaml",
+    "src/bearkernel/cards/moe-layer-l1/baselines/base.json",
+    "history/cards/moe-layer-l1/knowledge/brief.md",
     "src/bearkernel/.claude-plugin/plugin.json",
 )
 
 #: 题面固定卡（CLAUDE.md 写死的卡目录；`<卡>` 占位按它替换）。
-CARD = "skill/src/bearkernel/cards/op-moe-layer-l1"
+CARD = "skill/src/bearkernel/cards/moe-layer-l1"
 
 _SKILL_PATH_RE = re.compile(r"skill/[A-Za-z0-9_./-]+")
 _BARE_SCRIPTS_RE = re.compile(r"(?<![\w/])scripts/[A-Za-z0-9_./-]+")
@@ -94,12 +97,15 @@ class TestClaudeMdNoBareScriptsPath(unittest.TestCase):
             "CLAUDE.md 里有裸 scripts/ 路径（staged 副本在 skill/ 下）：%r" % bare,
         )
 
-    def test_two_known_dead_paths_fixed(self):
-        """钉住本次修的两处（防止以后文案回退）。"""
+    def test_known_dead_paths_not_reintroduced(self):
+        """钉住 2026-12-18 修掉的旧路径（防止以后文案回退）。"""
         md = _rendered_md()
-        self.assertIn("skill/scripts/advance.py", md)
         self.assertIn("skill/scripts/op_bootstrap.py", md)
-        self.assertNotIn("skill/Plugins/scripts/op_bootstrap.py", md)
+        self.assertIn("skill/src/bearkernel/atlas/INDEX.md", md)
+        self.assertIn("skill/history/cards/moe-layer-l1/knowledge/brief.md", md)
+        self.assertNotIn("skill/src/bearkernel/op-atlas/INDEX.md", md)
+        self.assertNotIn("skill/scripts/advance.py", md)
+        self.assertNotIn("cards/op-moe-layer-l1", md)
         self.assertNotRegex(md, r"(?<![\w/])scripts/advance\.py")
 
 
@@ -116,10 +122,10 @@ class TestClaudeMdRenderedPaths(unittest.TestCase):
             paths = _concrete_skill_paths(md)
             # 固定集合必须被覆盖到（否则"路径都存在于空集"会假绿）
             for required in ("skill/src/bearkernel/engine/loop.py",
-                             "skill/scripts/advance.py",
                              "skill/scripts/op_bootstrap.py",
-                             CARD,
-                             CARD + "/knowledge/brief.md"):
+                             "skill/src/bearkernel/atlas/INDEX.md",
+                             "skill/history/cards/moe-layer-l1/knowledge/brief.md",
+                             CARD):
                 self.assertIn(required, paths)
             self.assertEqual(_missing(cwd, paths), [])
 

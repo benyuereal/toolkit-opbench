@@ -1,5 +1,9 @@
 # toolkit-skills 的能力缺口分析
 
+> **档案说明（2026-12-18 补注）**：这是 2026-11-24 的历史分析，路径/名称按当时布局。
+> `toolkit_skills` 现名 `tookit-skills`；`op-rmsnorm-fused/ledger.md` 这类带 `op-` 的旧卡路径
+> 在现行 `src/bearkernel/cards/` 已不存在（卡片去掉了 `op-` 前缀，`ledger.md` 亦不在该卡）。
+
 > 日期：2026-11-24 · 依据：三向对照实验（A 裸 / D SkillHub / C toolkit-skills）
 > 场景：moe-gating · norm-fused-add-rmsnorm · mla-sparse
 

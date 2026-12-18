@@ -255,8 +255,13 @@ def check_all(defn, workloads, solution_fn, ref_module) -> Result:
     # 谁先谁后都对。这时各实现给出的索引集合相同但顺序不同，
     # 拿"索引必须精确相等"去判会把正确的实现判成失败。
     # 整数输出（索引/ID）在饱和输入下本来就没有唯一解，测它没有意义。
+    # 只认真正整数/bool 输出；不能用 `not dtype.startswith("float")`——`bfloat16`
+    # 是浮点却被它归成"整数输出"，于是 28/30 道 bf16 输出的 kernel 题压力档全被跳过。
+    # 唯一例外：含整数输出的题（moe-align-permute 的 sorted_ids / moe-gating 的
+    # top-k 索引）确实不能做 pressure（饱和输入下索引无唯一解）。
+    _INT_OUT_DTYPES = {"int8", "int16", "int32", "int64", "uint8", "bool"}
     has_int_output = any(
-        (not spec.get("dtype", "").startswith("float"))
+        spec.get("dtype") in _INT_OUT_DTYPES
         for spec in (defn.outputs or {}).values()
     )
     if not has_int_output:

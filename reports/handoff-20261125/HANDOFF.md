@@ -1,5 +1,10 @@
 # HANDOFF — opbench 三臂对比实验
 
+> **档案说明（2026-12-18 补注）**：这是 2026-11-25 的历史交接，路径按当时布局。
+> `harness/run.py` 已不存在（由 `harness/launch.py` 取代，`run_one()` 在 launch 里）；
+> `/workspace/toolkit_skills` 现为指向 `/workspace/tookit-skills` 的 symlink；`Plugins/ops` 已迁到
+> `src/bearkernel`；跑批根已迁 `/workspace/claude-session/runs`；`/workspace/SkillHub` 当前不存在。
+
 > 交接时间：2026-11-25 09:10（CST）
 > 交接人：前一任执行者（AI 助手）
 > 接手人需要：能 SSH、会用 tmux、读过 `CLAUDE.md`

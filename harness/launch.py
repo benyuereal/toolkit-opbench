@@ -78,11 +78,12 @@ EFFORT = os.environ.get("OPBENCH_EFFORT", "")
 #
 # 所以只在启动方 `export OPS_V2=prompt` 不够，必须在 su 子 shell 里显式 export。
 #
-# ## 机制（默认空、向后兼容）
+# ## 机制（默认注入 OPS_FEAS_GUARD=1，其余向后兼容）
 #
 #   * `--arm-env K=V`（可重复）或 `OPBENCH_ARM_ENV="K=V K2=V2"`（空白/逗号分隔）；
 #     `--arm-env` 覆盖同名 `OPBENCH_ARM_ENV`。
-#   * 不给（默认）→ 不注入任何额外 env，行为与改动前逐字节一致。
+#   * 默认（两处都空）→ 只注入 OPS_FEAS_GUARD=1（2026-12-07 attempt-80 止损）；
+#     显式 `OPS_FEAS_GUARD=0` 仍可覆盖本默认值。
 #   * 两条路径都注入：无 su 走 `env=`；有 su 在子 shell 里 `export`（和绑卡/预算
 #     同一个坑，见 `_execute_once` 的注释）。
 #   * 生效值写进 `record["arm_env"]` → attempt 的 `meta.json`（空 dict 也显式记录，
@@ -1154,13 +1155,22 @@ def parse_arm_env_item(item: str) -> tuple[str, str]:
 def resolve_arm_env(cli_entries=None, environ=None) -> dict[str, str]:
     """合并 `OPBENCH_ARM_ENV`（低）与 `--arm-env`（高），返回生效 dict。
 
-    默认（两处都空）返回 `{}` —— 不注入任何额外 env。
+    默认（两处都空）返回 `{"OPS_FEAS_GUARD": "1"}`（2026-12-07 attempt-80
+    止损，业主批准）；显式 `OPS_FEAS_GUARD=0` 可覆盖。
     """
     src = os.environ if environ is None else environ
     spec_cli = list(cli_entries or [])
     if isinstance(cli_entries, str):
         spec_cli = [cli_entries]
     eff: dict[str, str] = {}
+    # ★ 2026-12-07 attempt-80 止损（业主批准）：可行性预检默认对**所有臂**生效。
+    #   attempt-78/79/80 同一个死因：段路由反复派同一条会被语言门拒的候选，
+    #   5~9 次决策全同、工具调用 0、账本无新增，预算烧完仍无产出。
+    #   `feas_guard.plan_feasibility` 已接进 `_PLAN_STEPS[0]`，但开关默认关
+    #   ⇒ 等于没接。这里把它并进「臂环境的开关列表本身」，
+    #   而不是靠每条启动命令手写。
+    #   显式给了 OPS_FEAS_GUARD 的条目（下面两轮循环）仍会覆盖本默认值。
+    eff.setdefault("OPS_FEAS_GUARD", "1")
     for item in _split_arm_env(src.get("OPBENCH_ARM_ENV") or ""):
         key, val = parse_arm_env_item(item)
         eff[key] = val
@@ -1384,7 +1394,8 @@ def run_one(task_id: str, arm: str, budget_s: int,
 
     `arm_env` 是**额外传给被测 agent** 的环境变量（attempt-67：`OPS_V2=prompt`）。
     默认 `None` = 用模块级 `ARM_ENV`（由 CLI `--arm-env` / `OPBENCH_ARM_ENV`
-    经 `set_arm_env()` 写入）；两者都空则不注入。显式传 dict 时以它为准。
+    经 `set_arm_env()` 写入）；两者都空则回落 `resolve_arm_env()`（默认含
+    `OPS_FEAS_GUARD=1`）。显式传 dict 时以它为准。
     """
     arm = arm.upper()
     extra_env = (dict(arm_env) if arm_env is not None
@@ -2187,18 +2198,22 @@ def _skill_card(cwd: str, record: dict):
         except (OSError, ValueError):
             name = None
     if name:
-        cand = os.path.join(base, str(name))
-        if os.path.isdir(cand):
-            return cand
-    # 兜底：唯一带 runs/loop 的卡
+        for nm in (str(name), _norm_card(str(name))):
+            cand = os.path.join(base, nm)
+            if os.path.isdir(cand):
+                return cand
+    # 兜底：唯一有账本的卡（旧 `<card>/runs/loop` 或新 `.artifacts/ledger/<card>`）
     used = []
     try:
+        lroot = os.path.join(cwd, "skill", ".artifacts", "ledger")
+        ledgers = set(os.listdir(lroot)) if os.path.isdir(lroot) else set()
         for d in sorted(os.listdir(base)):
             p = os.path.join(base, d)
             if not os.path.isdir(p):
                 continue
             if os.path.isdir(os.path.join(p, "runs", "loop")) or \
-                    os.path.isdir(os.path.join(p, "runs", "receipts")):
+                    os.path.isdir(os.path.join(p, "runs", "receipts")) or \
+                    _norm_card(d) in ledgers:
                 used.append(p)
     except OSError:
         return None
@@ -2210,8 +2225,14 @@ def _skill_card(cwd: str, record: dict):
 _TASK_CARD_PLACEHOLDER = "<卡>"
 
 
+def _norm_card(name) -> str:
+    """2026-12-18 卡名去 `op-` 前缀：旧题面/旧声明写 `op-<x>`，等价新卡 `<x>`。"""
+    s = str(name or "").strip()
+    return s[3:] if s.startswith("op-") else s
+
+
 def _card_from_task_id(task: str) -> str | None:
-    """按任务 id 约定回推卡名：`<base>-opt[-变体]` → `op-<base>`。
+    """按任务 id 约定回推卡名：`<base>-opt[-变体]` → `<base>`（2026-12-18 去 op- 前缀）。
 
     ## 为什么需要（R2《HARNESS-COMPAT-v2》§4 P1-b，attempt-66 前补）
 
@@ -2227,7 +2248,7 @@ def _card_from_task_id(task: str) -> str | None:
     stem = re.sub(r"-opt(?:-[A-Za-z0-9]+)*$", "", raw)
     if not stem or stem == raw:
         return None
-    return "op-" + stem
+    return stem
 
 
 def _task_target_card(task: str):
@@ -2237,7 +2258,7 @@ def _task_target_card(task: str):
 
     ## 解析顺序（2026-12-06 补：`<卡>` 占位曾让门静默失效）
 
-    1. `task.md` 里的显式 `src/bearkernel/cards/op-<card>`（原逻辑，优先）；
+    1. `task.md` 里的显式 `src/bearkernel/cards/<card>`（旧 `op-` 名也认，归一化去前缀）；
     2. `tasks/<task>/definition.json` 的可选 `target_card` 字段（显式、机器可读，
        schema 与校验见 `bench/data/definition.py`）；
     3. 题面只写 `<卡>` 占位 → 按 `_card_from_task_id()` 从任务 id 回推；
@@ -2259,16 +2280,16 @@ def _task_target_card(task: str):
             txt = fh.read()
     except OSError:
         pass
-    m = re.search(r"src/bearkernel/cards/(op-[A-Za-z0-9._-]+)", txt)
+    m = re.search(r"src/bearkernel/cards/([A-Za-z0-9._-]+)", txt)
     if m:
-        return m.group(1)
+        return _norm_card(m.group(1))
     # 显式声明字段：不用改题面正文，机器可读。
     try:
         with open(os.path.join(tdir, "definition.json"),
                   encoding="utf-8", errors="replace") as fh:
             declared = json.load(fh).get("target_card")
         if isinstance(declared, str) and declared.strip():
-            return declared.strip()
+            return _norm_card(declared.strip())
     except (OSError, ValueError):
         pass
     if _TASK_CARD_PLACEHOLDER in txt:
@@ -2279,8 +2300,8 @@ def _task_target_card(task: str):
             "target-card 门对 task=%r 不生效：题面只用 `<卡>` 占位，"
             "definition.json 没有 target_card 字段，任务 id 也推不出卡名。"
             "正确用法（二选一）：① task.md 写一行 "
-            "`本卡：src/bearkernel/cards/op-<card>`；"
-            "② definition.json 加 \"target_card\": \"op-<card>\"。" % task,
+            "`本卡：src/bearkernel/cards/<card>`；"
+            "② definition.json 加 \"target_card\": \"<card>\"。" % task,
             RuntimeWarning, stacklevel=2)
     return None
 
@@ -2314,7 +2335,7 @@ def enforce_target_card(arm: str, cwd: str, record: dict) -> dict:
         card = None
     if not card:
         return record                       # 没交付物由其它门处理
-    if str(card) == str(target):
+    if _norm_card(str(card)) == _norm_card(str(target)):
         return record
     record["status"] = "invalid:wrong_card"
     record["note"] = ("交付卡 %r ≠ 题面目标卡 %r —— 跑错卡的实验不算本题成绩"
@@ -2493,8 +2514,7 @@ def _normalize_ok_by_evidence(cwd: str, record: dict) -> dict:
     if str(record.get("status") or "") != "ok":
         return record
     recs = 0
-    for f in _glob.glob(os.path.join(cwd, "skill", ".artifacts", "*", "*",
-                                     "runs", "loop", "*.jsonl")):
+    for f in _loop_evidence(cwd, (record or {}).get("started_at")):
         try:
             for ln in open(f, encoding="utf-8", errors="replace"):
                 if ln.strip() and "cand_ms" in ln:
@@ -2536,26 +2556,30 @@ def _annotate_stop_gate(cwd: str, record: dict) -> dict:
                               .strip("；"))
     # 仅重测 champion？
     try:
-        base = os.path.join(cwd, "skill", "src", "bearkernel", "cards",
-                            "op-moe-layer-l1", "baselines", "base.json")
-        champ = json.loads(open(base, encoding="utf-8").read()).get("base")
+        base = None
+        _card = _skill_card(cwd, record)
+        if _card:
+            base = os.path.join(_card, "baselines", "base.json")
+        if not (base and os.path.isfile(base)):
+            cdir = os.path.join(cwd, "skill", "src", "bearkernel", "cards")
+            cands = [os.path.join(cdir, d, "baselines", "base.json")
+                     for d in sorted(os.listdir(cdir))
+                     if os.path.isfile(os.path.join(cdir, d, "baselines",
+                                                    "base.json"))]
+            base = cands[0] if len(cands) == 1 else None
+        champ = (json.loads(open(base, encoding="utf-8").read()).get("base")
+                 if base else None)
         tags = set()
-        ldir = os.path.join(cwd, "skill", ".artifacts")
-        for root, _dirs, files in os.walk(ldir):
-            if not root.endswith(os.path.join("runs", "loop")):
-                continue
-            for f in files:
-                if not f.endswith(".jsonl"):
+        for f in _loop_evidence(cwd, (record or {}).get("started_at")):
+            for ln in open(f, encoding="utf-8",
+                           errors="replace").read().splitlines():
+                if not ln.strip():
                     continue
-                for ln in open(os.path.join(root, f), encoding="utf-8",
-                               errors="replace").read().splitlines():
-                    if not ln.strip():
-                        continue
-                    try:
-                        r = json.loads(ln)
-                    except ValueError:
-                        continue
-                    tags.add(str(r.get("tag") or ""))
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                tags.add(str(r.get("tag") or ""))
         if champ and tags and tags == {str(champ)}:
             record["remeasure_only"] = True
             record["note"] = ((str(record.get("note") or "") +
@@ -3308,6 +3332,9 @@ def _ts_epoch(value) -> float | None:
 def _loop_evidence(cwd: str, started_at: str | None = None) -> list:
     """本轮**自己产生**的账本文件（文件里至少有一条 ts >= 起跑时刻的记录）。
 
+    认两种引擎账本布局：旧 `<卡>/runs/loop/*.jsonl` 与 2026-12-18 起的
+    `<repo>/.artifacts/ledger/<卡>/*.jsonl`（`engine/paths.py::ledger_dir`）。
+
     ## 为什么按 ts 过滤（2026-12-03 业主批准的有状态改动）
 
     把 `runs/` 纳入 staged 后，attempt-2 能看到 attempt-1 的账本 —— 这是有状态的前提。
@@ -3332,8 +3359,14 @@ def _loop_evidence(cwd: str, started_at: str | None = None) -> list:
     cutoff = _ts_epoch(started_at)
     out = []
     for root, _dirs, files in os.walk(cwd):
-        if os.path.basename(root) != "loop" or \
-                os.path.basename(os.path.dirname(root)) != "runs":
+        root_norm = os.path.normpath(root)
+        legacy = (os.path.basename(root_norm) == "loop" and
+                  os.path.basename(os.path.dirname(root_norm)) == "runs")
+        # 2026-12-18 引擎账本迁到 `<repo>/.artifacts/ledger/<card>/*.jsonl`
+        #（`engine/paths.py::ledger_dir`）；旧 `<card>/runs/loop` 布局仍认。
+        ledger = (os.sep + os.path.join(".artifacts", "ledger") + os.sep
+                  in (root_norm + os.sep))
+        if not (legacy or ledger):
             continue
         for f in files:
             if not f.endswith(".jsonl"):

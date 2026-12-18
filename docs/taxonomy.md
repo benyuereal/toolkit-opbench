@@ -1,5 +1,8 @@
 # 算子分类与覆盖矩阵
 
+> 数字口径：2026-12-18 按 `tasks/*/definition.json` 实扫（不含 `_TEMPLATE`）。
+> 旧稿 `docs/project-design.md` 的 39 题清单与 9 家族命名（kv / head-sample 等）已被本表取代。
+
 ## 五层（task 的 `tier` 字段）
 
 | tier | 考什么 | 判据形态 | 预算 |
@@ -12,20 +15,22 @@
 
 ## 九个家族
 
-`gemm` · `moe` · `attn-dense` · `attn-mla` · `norm-act` · `kv` · `linear-attn` · `head-sample` · `pipeline`
+`gemm` · `moe` · `attn-dense` · `attn-mla` · `norm-act` · `linear-attn` · `mhc` · `quant` · `pipeline`
 
 | 家族 | L1 | L2 | L3 | L4 | L5 | 合计 |
 |---|---|---|---|---|---|---|
-| gemm | 2 | 2 | 1 | — | 1 | 6 |
-| moe | 3 | — | 1 | 1 | 2 | 7 |
-| attn-dense | 2 | 1 | — | 1 | 1 | 5 |
-| attn-mla | 2 | 1 | 1 | 1 | — | 5 |
-| norm-act | 2 | 2 | — | — | — | 4 |
-| kv | 1 | 1 | 1 | 1 | — | 4 |
-| linear-attn | 1 | 1 | — | — | 1 | 3 |
-| head-sample | 1 | 1 | — | — | — | 2 |
-| pipeline | — | — | 2 | — | 1 | 3 |
-| **合计** | **14** | **9** | **6** | **4** | **6** | **39** |
+| gemm | 2 | — | 3 | — | 1 | 6 |
+| moe | 19 | — | 1 | — | 2 | 22 |
+| attn-dense | — | — | — | — | 1 | 1 |
+| attn-mla | 3 | — | — | — | — | 3 |
+| norm-act | 2 | — | — | — | — | 2 |
+| linear-attn | 1 | — | — | — | 1 | 2 |
+| mhc | 1 | — | — | — | — | 1 |
+| quant | 1 | — | — | — | — | 1 |
+| pipeline | — | — | — | — | 1 | 1 |
+| **合计** | **29** | — | **4** | — | **6** | **39** |
+
+当前仓库只建了 L1 / L3 / L5 题（L2、L4 列为空）；39 题 = 29 kernel + 10 judgment。
 
 ## 命名规范
 
@@ -36,7 +41,7 @@ tasks/<family>-<op>-<tier>/
   check.py     机检脚本（可选）
 ```
 
-例：`tasks/moe-asm-fmoe-l5/`、`tasks/gemm-bf16-l1/`
+例：`tasks/gemm-bf16-l1/`。目录名可以不同于 `definition.id`——如 `tasks/l5-asm-fmoe-a8/` 的 id 是 `moe-asm-fmoe-l5`，由 `task_dir()` 按 id 反查。
 
 ## 为什么 L5 要单独成一族
 

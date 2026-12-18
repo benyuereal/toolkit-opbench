@@ -19,7 +19,10 @@
   "tolerance": {"rtol": 0.02, "atol": 0.01},
   "reference": "reference.py",
   "dcu": {
-    "peak_constant": "peak_nominal:fp8",
+    "peak_constant": "peak_achievable:bf16",
+    "baseline_impl": "torch.mm",
+    "work": "2*M*N*K",
+    "work_unit": "flop",
     "requires_graph_capture": false,
     "min_l2_flush_mb": 16
   }

@@ -4,7 +4,7 @@
 
 HTML 版（单文件、内联 SVG）：[architecture.html](./architecture.html)
 
-本文只写代码里能核实到的结构。函数名、字段名均可在 `harness/launch.py`、`harness/arms/`、`bench/` 中直接搜到；`docs/architecture.md` 是更早的设计叙述，两文互补。
+本文只写代码里能核实到的结构。函数名、字段名均可在 `harness/launch.py`、`harness/arms/`、`bench/` 中直接搜到。图版见 [architecture.html](./architecture.html)；`docs/architecture.md` 是更早的项目设计稿（2026-11），两文互补，**以本文件为准**。
 
 ---
 
@@ -44,7 +44,7 @@ flowchart TB
   end
 
   subgraph G5["运行产物"]
-    RUN["runs/ 或 <OPBENCH_ROOT>/runs/<br/>arm-X/[task]/attempt-N/<br/>meta.json · prompt.txt · 交付物"]
+    RUN["<RUNS_ROOT>（默认 /workspace/claude-session/runs）<br/>arm-X/[task]/attempt-N/<br/>meta.json · prompt.txt · _stdout.jsonl · 交付物"]
     REP["reports/<br/>report.md · report.json"]
   end
 
@@ -113,7 +113,7 @@ sequenceDiagram
   LP->>M: _write_attempt_meta() + _append_trace()
   LP-->>LA: 退出码（status==ok 时为 0，否则 1）
   LA-->>U: 各臂日志 /tmp/opb_[task]_[arm].log
-  U->>C: collect(runs, <OPBENCH_ROOT>/runs)
+  U->>C: collect(runs, <RUNS_ROOT>)
   C->>M: 只读 attempt-1
   C-->>U: reports/report.md + report.json + Δ
 ```
@@ -173,7 +173,7 @@ toolkit-opbench/
 │   ├── launch.py            单臂执行器（staging / 用户隔离 / budget / resume / meta.json / 交接判据）
 │   ├── launch_arms.sh       并行起多臂，按 HCU<20% 挑空闲卡，每臂一进程一卡
 │   ├── parallel_run.py      跨题并行、同题三臂同卡串行（保证 Δ 不含卡间差异）
-│   ├── arms/                A 裸 CC / B 库清单 / C toolkit-skills / D SkillHub；USER 与 CLAUDE.md 注入
+│   ├── arms/                A 裸 CC / B 库清单 / C tookit-skills / D SkillHub；USER 与 CLAUDE.md 注入
 │   ├── measure_spec.py      从 baselines/<task>.json 固化口径，逐字注入三臂 prompt
 │   ├── measure.py           对已知 impl 的统一口径实测（建基线 / 比厂商库）
 │   ├── verify.py            从各臂产物认出实现，交替复测排名
@@ -195,9 +195,9 @@ toolkit-opbench/
 │                            （kernel 另有 check.py / expect.md；judgment 无 reference.py）
 ├── suites/*.yaml            运行子集：(task, arm, budget) 队列
 ├── baselines/<task>.json    T_b / T_sol 与测量条件存档
-├── runs/                    运行产物（gitignored；A/C/D 实际落在 <OPBENCH_ROOT>/runs/）
+├── runs/                    运行产物（gitignored）；A/C/D 隔离 cwd 实际落在 <RUNS_ROOT>（默认 /workspace/claude-session/runs，`harness/paths.py`）
 ├── reports/                 汇总产物：report.md · report.json · multi-*.json
-├── tests/                   单测（17 个 test_*.py，无需 GPU）
+├── tests/                   单测（31 个 test_*.py，无需 GPU）
 ├── tools/                   报告与监控辅助脚本
 ├── docs/                    设计、格式、评分、并列运行等文档
 ├── Makefile                 常用命令入口
@@ -259,7 +259,7 @@ toolkit-opbench/
 - `split` 只取 `public` / `holdout`；`workload.split()` 要求两者至少各一条，holdout 不出现在题面里，用于防“只对着题面形状调参”。
 - `measure_spec.render()` 把本题的 `uuid → axes` 表注入三臂 prompt，保证三臂测的是同一组形状。
 - `enforce_deliverable_schema()` 要求交付的 `shapes[].uuid` 属于 `workload.jsonl` 的 uuid 集合，且 `shapes[]` 档数不少于 workload 行数。
-- C 臂用引擎出数时，`loop.py run ... --bench-uuid-map 卡内形状名=题面uuid` 负责把卡内名映射到题面 uuid；写成卡内名会被判 schema 不合规。
+- C 臂用引擎出数时，交付的 `shapes[].uuid` 必须是题面 `workload.jsonl` 的 uuid；写成卡内名会被 `enforce_deliverable_schema()` 判 `invalid:deliverable_schema`。仓库里没有 `--bench-uuid-map` 之类的卡内名映射参数（2026-12-18 全仓 grep 0 命中）。
 
 ### 5.3 各臂装备
 
@@ -267,7 +267,9 @@ toolkit-opbench/
 |---|---|---|---|---|
 | A | `harness/arms/a.py` | `opb_a` | 只有 `task.md` | 裸 Claude Code 基线；`USER` 触发仓库外 cwd 隔离 |
 | B | `harness/arms/b.py` | 当前用户 | `libraries-registry.yaml` 副本 | “只知道有哪些库”的中间臂；无 `USER` |
-| C | `harness/arms/c.py` | `opb_c` | `toolkit_skills` 副本 + `.claude/settings.local.json` + `CLAUDE.md` | plugin 根为 `skill/Plugins/ops`；可触发 loop / engine 两道门 |
-| D | `harness/arms/skillhub.py` | `opb_d` | `SkillHub` 副本 + 生成的 `plugin.json` + `CLAUDE.md` | plugin 根为 `skillhub`；`three-way.yaml` 用 A/C/D |
+| C | `harness/arms/c.py` | `opb_c` | `tookit-skills` 副本（`skill/`）+ `.claude/settings.local.json` + `CLAUDE.md` | plugin 根为 `skill/src/bearkernel`；可触发 loop / engine 两道门 |
+| D | `harness/arms/skillhub.py` | `opb_d` | `SkillHub` 副本 + 生成的 `plugin.json` + `CLAUDE.md` | plugin 根为 `skillhub`；根路径为 `/workspace/SkillHub` |
 
 三臂的 `build_prompt()` 对 A/C/D 都返回**逐字相同的 `task.md`**；差异只来自 `stage_files()` 注入的环境。这是“测 skill 效应而不是提示效应”的前提。
+
+> **2026-12-18 核对**：`/workspace/SkillHub` 当前不存在（`ls -d /workspace/SkillHub` → No such file）；D 臂 `stage_files()` 会直接抛 `FileNotFoundError`，`harness.multi` 默认 `--arms A,C,D` 也会因此失败。要跑对照组需显式 `--arms A,B,C`。`suites/three-way.yaml` 只列 3 道题，不含臂配置。

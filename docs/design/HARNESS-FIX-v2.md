@@ -1,9 +1,11 @@
 # HARNESS-FIX-v2 —— harness 兼容最小补丁（attempt-66 前）
 
+> **2026-12-18 注：本文写于 2026-12-06，路径为彼时布局。** `Plugins/ops/skills/op-*` 已改为 `src/bearkernel/cards/*`（无 `op-` 前缀），`skill/scripts/advance.py` 等也已不在现树；`HARNESS-COMPAT-v2.md` 原文不在本仓库。现状以 `docs/ARCHITECTURE.md` 为准。
+
 > 作者：FIX2 轨（task-90）｜2026-12-06
 > 基线：`toolkit-opbench` main `1551d7f`（`test(cleanup): harness 单测清理`）
 > 分支：`wip/harness-fix`（**不推 main**）
-> 依据：R2《HARNESS-COMPAT-v2》`docs/design/HARNESS-COMPAT-v2.md`（tookit `wip/harness-compat @1d7f733`）
+> 依据：R2《HARNESS-COMPAT-v2》`docs/design/HARNESS-COMPAT-v2.md`（原文不在本仓库；tookit `wip/harness-compat @1d7f733`）
 > 范围：只改 harness 代码/测试（`harness/`、`bench/data/definition.py`、`tests/`）+ 本文件。
 > **未改** tookit 仓库、未改 `tasks/*` 题面数据、未跑 GPU/真臂。
 
@@ -203,7 +205,7 @@ harness 代码/测试**，所以把支持做在 harness 侧：既修好当前题
 
 ## 6. 未做 / 风险 / 回滚
 
-- **未改**：tookit 仓库、`tasks/*` 数据、`docs/design/HARNESS-COMPAT-v2.md`（R2 原文）、
+   - **未改**：tookit 仓库、`tasks/*` 数据、`docs/design/HARNESS-COMPAT-v2.md`（R2 原文，不在本仓库）、
   P2 三项。没有任何运行时判定语义变化（P0/P1 都是"原本该生效但没生效"的修复）。
 - **`_ts_epoch` naive→UTC 的边界**：若将来引擎进程保留本地 `TZ`（写了 naive 本地
   ts），跨时区用会偏 8h；当前 C 臂 `su -` 实测 `TZ` 为空（attempt-65 账本

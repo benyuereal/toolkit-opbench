@@ -468,7 +468,14 @@ def run(task_id: str, arms: list[str], shape_index: int = 0,
 
     rows = []
     for arm, (spec, claimed) in found.items():
-        t = timed[arm]
+        t = timed.get(arm)
+        if t is None:
+            # 单个实现复测全挂时，原来 `timed[arm]` 直接 KeyError，把整批
+            # （其它正常臂）都毁掉。按 docstring「记下来，继续测别的」：记 skipped。
+            err = next((x.get("error") for x in per_arm.get(arm, [])
+                        if x.get("error")), "复测失败（无 median_ms）")
+            skipped[arm] = str(err)
+            continue
         rows.append({
             "arm": arm,
             "impl": spec,

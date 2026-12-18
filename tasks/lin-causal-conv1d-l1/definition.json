@@ -7,7 +7,7 @@
   "axes": {
     "B": {"type": "const", "value": 8},
     "D": {"type": "const", "value": 2048},
-    "S": {"type": "var", "domain": {"values": [131, 293, 1024]}},
+    "S": {"type": "var", "domain": {"values": [128, 131, 293, 1024]}},
     "W": {"type": "const", "value": 4}
   },
   "inputs": {

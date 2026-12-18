@@ -128,7 +128,9 @@ def current_sclk() -> int | None:
 
 
 def sclk_of_device(dev: int | None = None) -> int | None:
-    """读**指定卡**的 sclk（MHz）。dev=None 时用 CUDA_VISIBLE_DEVICES 的第一张。
+    """读**指定卡**的 sclk（MHz）。dev=None 时：env 绑了卡就读 env 的卡；
+    没绑就读 `torch.cuda.current_device()`（set_device / pick_device 之后在用的那张），
+    不再默认 0 号卡——实测 set_device(5) 后旧实现把卡 5 的 1350 记成 600。
 
     为什么要单独一个函数：`current_sclk()` 取全卡最小值，是为"整机能不能测"
     设计的。但绑卡测量时那个数会误导——实测卡 4 在 1350、其余在 600，
@@ -142,7 +144,18 @@ def sclk_of_device(dev: int | None = None) -> int | None:
         vis = os.environ.get("CUDA_VISIBLE_DEVICES") or os.environ.get(
             "HIP_VISIBLE_DEVICES") or ""
         first = vis.split(",")[0].strip() if vis else ""
-        dev = int(first) if first.isdigit() else 0
+        if vis and first.isdigit():
+            dev = int(first)          # env 可见卡映射：torch 的 0 就是这张物理卡
+        else:
+            # 没有 env 绑卡时，`torch.cuda.set_device(k)` / pick_device() 之后
+            # current_device 才是真正在用的卡；默认取 0 会把卡 0 的 600MHz 记到
+            # 正在 1350MHz 上测量的卡（实测：set_device(5) 后旧实现返回 600）。
+            try:
+                import torch
+
+                dev = int(torch.cuda.current_device()) if torch.cuda.is_available() else 0
+            except Exception:
+                dev = 0
     if 0 <= dev < len(mhz):
         return mhz[dev]
     return None

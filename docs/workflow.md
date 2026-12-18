@@ -3,11 +3,16 @@
 ```bash
 python3 -m harness.doctor                          # 1 体检
 python3 -m harness.launch --suite suites/l5-only.yaml --prepare   # 2 准备
-python3 -m harness.launch --suite suites/l5-only.yaml             # 3 执行
-python3 -m bench.check --suite suites/l5-only.yaml             # 4 校验
-python3 -m bench.score --suite suites/l5-only.yaml             # 5 打分
-python3 -m harness.collect --suite suites/l5-only.yaml         # 6 报告
+python3 -m harness.launch --suite suites/l5-only.yaml             # 3 执行（默认 --arms A,B,C）
+# RUNS_ROOT 默认 /workspace/claude-session/runs（harness/paths.py）
+python3 -m bench.check.integrity --run $RUNS_ROOT/arm-a   # 4 校验（每个臂各跑一次）
+python3 -m bench.score.ratio --run $RUNS_ROOT/arm-a       # 5 打分
+python3 -m harness.collect --runs $RUNS_ROOT --out reports/  # 6 报告
 ```
+
+> `bench.check` / `bench.score` 这两个包没有 `__main__`，只能走
+> `bench.check.integrity` / `bench.score.ratio` 两个子模块（2026-12-18 核对）。
+> 当前主推入口是 `harness.multi`（见 `docs/USAGE.md`），本页留作分步执行的最小骨架。
 
 ## 1. doctor：能不能测
 
@@ -23,7 +28,7 @@ python3 -m harness.collect --suite suites/l5-only.yaml         # 6 报告
 
 ## 2. prepare：这次跑什么
 
-按 suite 展开成 `(task, arm)` 队列，建好 `runs/<arm>/<task>/`（chmod 777，A 臂要以 opbench 写）。
+按 suite 展开成 `(task, arm)` 队列，建好 `<RUNS_ROOT>/arm-<X>/<task>/attempt-N/`（chown 给该臂用户、0700；见 `harness/launch.py::isolated_cwd`）。
 
 ## 3. run：执行契约
 
@@ -33,7 +38,8 @@ python3 -m harness.collect --suite suites/l5-only.yaml         # 6 报告
 4. 收集 `report.md` / `scripts/` / `results/`
 5. 写 `trace.jsonl`：wall time、tokens、sclk、exit code
 
-**超时即失败，不续跑**——补跑破坏固定预算的可比性。
+**同 attempt 内可续跑**：`_execute()` 无交付物时 `--resume`，`MAX_RESUMES=12`、`MAX_IDLE_RESUMES=3`；
+仍无交付则判 `stalled` / `invalid:no_deliverable`。`--budget`（wall time）仍是硬上限，续跑不增加总预算。
 
 ## 4. verify：只认产物
 
@@ -52,7 +58,7 @@ python3 -m harness.collect --suite suites/l5-only.yaml         # 6 报告
 
 ## 6. report：出结论
 
-三臂对比表 + 三个 Δ + 泄漏与污染声明。格式见 `docs/report-template`（待补）。
+三臂对比表 + 三个 Δ + 泄漏与污染声明。格式见 `docs/report-template.md`。
 
 ---
 

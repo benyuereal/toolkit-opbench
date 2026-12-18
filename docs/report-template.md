@@ -70,7 +70,7 @@
 
 必查三类：
 
-1. **A 臂是否读到 skill**（隔离失效）——查 `runs/arm-a/*/artifacts` 有无泄漏指纹
+1. **A 臂是否读到 skill**（隔离失效）——查 `<RUNS_ROOT>/arm-a/*/attempt-*/` 有无泄漏指纹
 2. **C 臂是否只是抄了 skill 里的结论**——查它有没有引用 `expect.md` 不存在的信息
 3. **是否有题面被改 / 计时被劫持** —— `bench/check/integrity.py` 输出
 
@@ -80,10 +80,10 @@
 
 ```bash
 git -C /workspace/toolkit-opbench rev-parse HEAD    # 本报告对应的被测版本
-git -C /workspace/toolkit-skills rev-parse HEAD     # skill 版本（C 臂）
+git -C /workspace/tookit-skills rev-parse HEAD     # skill 版本（C 臂）
 python3 -m harness.doctor                            # 环境体检快照
-python3 -m harness.launch --suite <suite> --arm <a|b|c>
-python3 -m harness.collect --runs runs --out reports/
+python3 -m harness.launch --suite suites/<suite>.yaml --arms a
+python3 -m harness.collect --runs <RUNS_ROOT> --out reports/
 ```
 
 环境快照（doctor 输出）附在附录，**必须包含每张卡的 sclk 与库版本**——否则数字无法复跑。
@@ -112,6 +112,6 @@ python3 -m harness.collect --runs runs --out reports/
 ## 附录 B · 逐题日志位置
 
 ```
-runs/arm-a/<task>/attempt-1/transcript.json
-runs/arm-c/<task>/attempt-1/transcript.json
+<RUNS_ROOT>/arm-a/<task>/attempt-1/_stdout.jsonl
+<RUNS_ROOT>/arm-c/<task>/attempt-1/_stdout.jsonl
 ```

@@ -1,7 +1,9 @@
 # HARNESS-ENV：把 v2 开关（`OPS_V2`）传进 C 臂
 
+> **2026-12-18 注：本文写于 2026-12-06。** 之后 tookit-skills 改名并迁到 `src/bearkernel`，跑批根从 `/tmp/opbench-run` 迁到 `/workspace/claude-session/runs`（`harness/paths.py`）。文中 `/tmp/...` 路径为当时事实，现状以 `docs/ARCHITECTURE.md` 为准。
+
 > 任务：attempt-67 需要 `OPS_V2=prompt`（或 `next`/`shadow`，见
-> [`V2-WIRING-PLAN.md`](V2-WIRING-PLAN.md)）让被测 agent 拿到 v2 prompt/next 输出。
+> `V2-WIRING-PLAN.md`——该文件不在本仓库）让被测 agent 拿到 v2 prompt/next 输出。
 > 本文记录：为什么旧链路传不进去、加了什么最小机制、怎么验证、attempt-67 怎么用。
 >
 > 改动范围：只动 harness（`harness/launch.py` + 新测试 + 本文档），不改 tookit-skills。

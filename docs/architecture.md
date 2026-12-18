@@ -1,5 +1,11 @@
 # toolkit-opbench · 项目设计
 
+
+> **状态：2026-11 项目设计初稿（历史，部分已过时）。** 现行架构/命令以 [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) 与 [`docs/USAGE.md`](USAGE.md) 为准。
+> 已过时的例子：`harness/run.py` 已不存在（由 `harness/launch.py` 取代）；`bench.check` / `bench.score` 无 `__main__`（用 `bench.check.integrity` / `bench.score.ratio`）；
+> `harness/arms/` 现有 a/b/c/skillhub；`opbench ...` 六步 CLI 在当前仓库无对应入口（实际是 `python3 -m harness.launch` 等）；
+> 示例里的 `fp8_peak_nominal_560` 也已不是现行 id（现行 `peak_nominal:fp8`）。§一/§七 的设计取向仍有效。
+
 > 一句话：**在 DCU 上测「带 skill 的 agent 比裸 agent 好多少」，并且能判它是真做了还是编的。**
 
 ---

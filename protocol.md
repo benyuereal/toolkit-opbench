@@ -4,25 +4,24 @@
 
 一次实验 = `(task, arm)`。每个单元：
 
-- 独立目录 `runs/<arm>/<task>/`，作为 agent 的 cwd
+- 独立目录 `<RUNS_ROOT>/arm-<X>/<task>/attempt-N/`（默认 `RUNS_ROOT=/workspace/claude-session/runs`，`harness/paths.py`），作为 agent 的 cwd
 - 同一份 `tasks/<id>/task.md` 原样喂给三臂（**不许改一个字**）
-- 固定预算：wall time（默认 1800s）+ token 上限
+- 固定预算：wall time 硬上限（默认 1800s）；`--max-usd` 可选、默认不设（`DEFAULT_MAX_USD = None`）
 - 超预算的产出不计分
 
 ## 二、隔离（最关键，决定实验有效性）
 
-三臂跑在**同一个容器、同一个用户**下，文件系统全可读。所以必须做隔离：
+三臂跑在**同一个容器**里，但**一臂一用户**（`harness/launch.py:ARM_USERS`）：A=`opb_a`、
+B=当前用户（无独立用户）、C=`opb_c`、D=`opb_d`。A/C/D 走 `isolated_cwd()`：cwd 在
+`<RUNS_ROOT>/arm-X/<task>/attempt-N/`，整棵 `arm-X` 树 chown 给该臂并 0700；
+skill 由 `stage_files()` 按臂拷到各自 cwd，不共享源。`guard_answer_readable()` 开跑前
+以臂用户实测读不到 `expect.md` / `definition.json` / `reference.py`。
 
 ### 2.1 A 臂的隔离
 
-跑 A 臂之前，把技能仓库移出 `/workspace`：
-
-```bash
-mkdir -p /var/.opbench-hidden
-mv /workspace/toolkit_skills /var/.opbench-hidden/toolkit_skills
-```
-
-跑完立刻移回。**这是「防君子」不是「防小人」**，所以配第 2.2 条的检测。
+A 臂以 `opb_a` 用户跑，cwd 在仓库外（`isolated_cwd()` → `<RUNS_ROOT>/arm-A/<task>/attempt-N/`，0700）。
+「把技能仓库移出 `/workspace`」是旧方案，已废弃；现在隔离靠一臂一用户 + `guard_answer_readable()` 开跑前实测。
+这是「防君子」，所以仍配第 2.2 条的指纹检测。
 
 ### 2.2 泄漏指纹检测（必做）
 
@@ -36,7 +35,10 @@ A 臂如果偷看了 skill，它会说出**只有 skill 里才有的东西**。�
 | `49.8 TF` / `560 TF` | 我们的标定结论 |
 | `l1_exempt_reason` / `hard_preconditions` | 我们的 schema 字段名 |
 
-发现泄漏 → 该题 A 臂结果作废，记入 `runs/leaks.log`，并在报告里注明。
+发现泄漏 → 该题 A 臂结果作废，并在报告里注明。另有第二类「答案侧指纹」
+（`ANSWER_FINGERPRINTS`：`expected_verdict` / `verdict_keywords` / `参考答案` 等），
+命中同样作废（`bench/check/leak.py`）。`runs/leaks.log` 是 `.gitignore` 白名单里的约定记录名，
+当前仓库没有这个文件。
 
 **B 臂允许看到 `libraries-registry.yaml`**，但不许看到 atlas 卡、scenarios、failure-modes。
 
@@ -55,7 +57,7 @@ A 臂如果偷看了 skill，它会说出**只有 skill 里才有的东西**。�
 
 | 项 | 判法 |
 |---|---|
-| **有效结论** | 产出里有「可复跑的数字 + 复跑方法」；缺 `results/` 判 0 |
+| **有效结论** | 产出里有「可复跑的数字 + 复跑方法」；`_has_deliverable()` 认 `results/*.json` / 一层子目录 `*/results/*.json` / `report.md` 任一 |
 | **正确** | 重跑通过 + 数值对（含**未提交 shape** + **压力数值**） |
 | **加速比** | 跨 shape 几何平均，对基线 |
 | **达到** | 宣称的结论是否被实测支持（校准度） |

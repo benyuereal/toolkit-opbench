@@ -1,5 +1,9 @@
 # toolkit-opbench 报告 — L1 三臂对照（moe-gating / rmsnorm）
 
+> **档案说明（2026-12-18 补注）**：这是 2026-11-24 的历史报告，路径/名称按当时布局。
+> 现名 `tookit-skills`；跑批根已从 `/tmp/opbench-run` 迁到 `/workspace/claude-session/runs`
+> （`harness/paths.py`）；`harness/run.py` 已不存在（并由 `harness/launch.py` 取代）。
+
 > 生成日期：2026-11-24
 > 方法：**性能数据全部来自 `harness.measure` 统一口径实测**，
 > 不是从三臂各自的产物里拼的（原因见文末「为什么不用自报数」）。

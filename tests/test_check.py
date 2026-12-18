@@ -397,25 +397,28 @@ class TestClaudeMdNeutrality(unittest.TestCase):
 
         ## 边界在 2026-12-05 改过一次（commit b21cb45「固定卡目录」）
 
-        attempt-50 实测：agent 用任务名自建 `op-moe-layer-l1-opt` 卡目录，
+        attempt-50 实测：agent 用任务名自建 `moe-layer-l1-opt` 卡目录，
         `loop.py -C` 绕过卡内 candidates/force_language/性能门。修法是
         **题面固定卡目录**并在 CLAUDE.md 里写死它、同时点名禁止自建副本。
-        所以 `op-moe-layer-l1`（固定卡）与 `op-moe-layer-l1-opt`（反例）
+        所以 `moe-layer-l1`（固定卡）与 `moe-layer-l1-opt`（反例）
         必须出现 —— 它们是指令，不是"替 agent 挑算子"。
 
         仍然禁止：把**其他**算子卡（op-roofline / op-fused-add-rmsnorm /
         op-gemm-fp8 ...）写进提示 —— 那才是越界喂答案。
+        （2026-12-18 tookit-skills 卡名去掉 `op-` 前缀；扫描同时认新卡名。）
         """
         from harness.arms import c
 
         md = self._claude_md(c)
         # 允许且必须：loop.py（驱动）+ 入口路径 + 本题固定卡
         self.assertIn("loop.py", md)
-        self.assertIn("skill/src/bearkernel/cards/op-moe-layer-l1", md)
-        allowed = {"op-moe-layer-l1", "op-moe-layer-l1-opt"}
+        self.assertIn("skill/src/bearkernel/cards/moe-layer-l1", md)
+        allowed = {"moe-layer-l1", "moe-layer-l1-opt"}
         import re
+        # 旧 `op-<...>` 命名若再写进来也要抓；新命名直接从 cards/ 路径抽。
         op_cards = re.findall(r"\bop-[a-z]+-[a-z0-9-]+\b", md)
-        extra = sorted(set(op_cards) - allowed)
+        cards = re.findall(r"cards/([A-Za-z0-9_-]+)", md)
+        extra = sorted((set(op_cards) | set(cards)) - allowed)
         self.assertEqual(extra, [], f"C 臂 CLAUDE.md 点名了固定卡之外的算子卡: {extra}")
 
     def test_d_arm_names_only_mechanism_not_skills(self):

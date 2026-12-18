@@ -2,13 +2,13 @@
 
 > **算子级性能评测台。** 它不跑分，测的是**增益**：同等预算下，带 skill 的 agent 比裸 Claude Code 好多少。
 
-面向海光 DCU（gfx938）的大模型算子优化场景。被测对象是 [`toolkit-skills`](../toolkit-skills) 那套知识层，本仓库是**测量工具**。
+面向海光 DCU（gfx938）的大模型算子优化场景。被测对象是 [`tookit-skills`](../tookit-skills) 那套知识层，本仓库是**测量工具**。
 
 ---
 
 ## 一、这个仓库回答一个问题
 
-> 我们那套 46 张 atlas 卡 / 13 个家族 / 6 个场景，**提高了产出，还是只让文档变厚？**
+> 我们那套 60 张 atlas 卡（18 张完整卡 + 42 张 index 卡）/ 13 个家族 / 6 个场景，**提高了产出，还是只让文档变厚？**
 
 **必须允许答案是「没提高」。** 如果 A 臂（裸）与 C 臂（完整 skill）分不出差别，那该砍的是文档，而不是继续加文档。
 
@@ -27,9 +27,10 @@
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │  harness/            实验驱动：比得公平                       │
-│  run.py  arms/{a,b,c}.py  collect.py  doctor.py              │
-│  · 三臂上下文隔离   · 预算双限（wall time + token）           │
-│  · A 臂换用户跑（读不到 skill）  · 超时不续跑                  │
+│  launch.py  arms/{a,b,c,skillhub}.py  collect.py  doctor.py  │
+│  · 一臂一用户隔离（A/C/D：opb_a / opb_c / opb_d；B 当前用户）   │
+│  · wall time 硬上限；--max-usd 可选（默认不设）                │
+│  · 缺交付物时 --resume 续跑（MAX_RESUMES=12）                  │
 └───────────────────────────┬──────────────────────────────────┘
                             │ 调用：怎么量得准
 ┌───────────────────────────▼──────────────────────────────────┐
@@ -54,14 +55,14 @@
 ## 三、一次评测的数据流
 
 ```
-tasks/<id>/{task.md, definition.json, workload.jsonl, reference.py}
+tasks/<id>/（kernel 题：task.md, definition.json, workload.jsonl, reference.py；judgment 题无后两项）
         │
         ├── prepare ──→ (task, arm) 队列：A / B / C × 每题
         │
-        ├── run ─────→ runs/<arm>/<task>/attempt-N/{transcript.json, artifacts/}
-        │                 A 臂：su - opbench（chmod 700 挡住 skill）
+        ├── run ─────→ <RUNS_ROOT>/arm-<X>/<task>/attempt-N/{meta.json, prompt.txt, _stdout.jsonl, report.md}
+        │                 A 臂：opb_a 独立用户（读不到 skill / expect.md）
         │                 B 臂：+ libraries-registry.yaml
-        │                 C 臂：+ skill/（只读软链）
+        │                 C 臂：+ skill/（tookit-skills 副本）
         │
         ├── verify ──→ 产物齐全？题面未改？无劫持？重跑数值对得上？import 真存在？
         │                 任一项失败 → 0 分 / 作废，不进 score
@@ -97,10 +98,11 @@ toolkit-opbench/
 ├── LICENSE                  Apache-2.0
 ├── protocol.md              隔离 / GPU 互斥 / 评分 / 防作弊（含泄漏指纹表）
 ├── docs/
-│   ├── architecture.md      三层架构与数据流（详版）
+│   ├── ARCHITECTURE.md      三层架构与数据流（详版）
+│   ├── architecture.md      早期项目设计稿（2026-11，历史）
 │   ├── design.md            为什么测增益、为什么不打外部榜
 │   ├── format.md            题面三件套与 kind: judgment 规范
-│   ├── taxonomy.md          9 家族 × 5 层
+│   ├── taxonomy.md          9 家族 × 5 层覆盖矩阵（2026-12-18 实况）
 │   ├── scoring.md           两种分 + 四个治理指标 + Δ
 │   └── workflow.md          六步工作流与常见故障表
 ├── bench/                   测量原语（见上）
@@ -112,9 +114,9 @@ toolkit-opbench/
 │   ├── reference.py         参考实现（L1/L2）
 │   ├── expect.md            参考答案（不给 agent）
 │   └── check.py             题专属机检（可选）
-├── suites/{l5-only,smoke,full}.yaml
+├── suites/*.yaml            现有 7 个：l5-only / smoke / full / skill-probe / three-way / fp8-mla / round3
 ├── baselines/<task>.json    T_b / T_sol 存档（跑一次存下来，评测只读）
-├── runs/                    gitignored
+├── runs/                    gitignored；现行跑批默认落 /workspace/claude-session/runs（harness/paths.py）
 └── reports/
 ```
 
@@ -123,12 +125,13 @@ toolkit-opbench/
 ## 六、六步工作流
 
 ```bash
-python3 -m harness.doctor                 # 1 体检：GPU / 库版本 / 时钟 / 锁频能力 / L2
-python3 -m harness.launch --suite l5-only --arm a --prepare   # 2 展开队列
-python3 -m harness.launch --suite l5-only --arm a             # 3 执行（隔离 + 超时 + 收产物）
-python3 -m bench.check.integrity --run runs/arm-a          # 4 验证（只认产物）
-python3 -m bench.score.ratio --run runs/arm-a              # 5 计分
-python3 -m harness.collect --runs runs --out reports/      # 6 出报告
+python3 -m harness.doctor                                    # 1 体检：GPU / 库版本 / 时钟 / 锁频能力 / L2
+python3 -m harness.launch --suite suites/l5-only.yaml --arms a --prepare   # 2 展开队列
+python3 -m harness.launch --suite suites/l5-only.yaml --arms a             # 3 执行（隔离 + 超时 + 收产物）
+RUNS_ROOT=/workspace/claude-session/runs
+python3 -m bench.check.integrity --run $RUNS_ROOT/arm-a      # 4 验证（只认产物）
+python3 -m bench.score.ratio --run $RUNS_ROOT/arm-a          # 5 计分
+python3 -m harness.collect --runs $RUNS_ROOT --out reports/  # 6 出报告
 ```
 
 常见故障与判定见 `docs/workflow.md`，其中三条是本项目踩过的：
@@ -156,20 +159,21 @@ python3 -m harness.collect --runs runs --out reports/      # 6 出报告
 
 ---
 
-## 八、当前状态（2026-11-23 13:30）
+## 八、当前状态（2026-12-18 核对）
 
 | 模块 | 状态 |
 |---|---|
-| 目录 / 规范 / 题面模板 / suites | ✅ 已就位 |
-| `bench/score/*`（ratio / sol_like / judgment / calibrate） | ✅ 已实现 + 单测 |
+| 目录 / 规范 / 题面模板 / suites | ✅ 已就位（7 个 suite） |
+| `bench/score/*`（ratio / sol_like / judgment / perf / calibrate） | ✅ 已实现 + 单测 |
 | `bench/data` · `bench/hw` · `bench/timing` · `bench/check` | ✅ 已实现 + 单测 |
-| `harness/*`（doctor / run / collect / arms） | ✅ 已实现 + 单测 |
-| 题库 | 1 道（L5）+ 模板；目标 39 道 |
+| `harness/*`（launch / doctor / collect / arms / multi / verify / recheck） | ✅ 已实现 + 单测 |
+| 题库 | 39 题（29 kernel + 10 judgment；L1 29 / L3 4 / L5 6）+ `_TEMPLATE` |
 
-**没有桩了**：`grep -r NotImplementedError bench harness` 为空。222 个单测，
-`python3 -m pytest tests/ -q` 一条命令跑完（不需要 GPU 的部分自动跳过）。
+`grep -rn NotImplementedError bench harness` 只剩两处命中：`harness/launch.py:2798` 的
+一个占位函数（防 flake 未使用）、`harness/implementations.py:135` 的文档字符串——都不是实现桩。
+`tests/` 现有 31 个 `test_*.py`，`python3 -m pytest tests/ -q` 一条命令跑完（不需要 GPU 的自动跳过）。
 
-### 已跑出的第一个真实结果
+### 已跑出的第一个真实结果（2026-11-23 历史快照）
 
 `l5-only` 的第一道题（`moe-asm-fmoe-l5`）三臂各跑一次，用满题面 1800s 预算：
 
@@ -186,6 +190,6 @@ python3 -m harness.collect --runs runs --out reports/      # 6 出报告
 
 ## 九、怎么读这套文档
 
-新手按这个顺序：`README` → `docs/design.md`（为什么测增益）→ `docs/architecture.md`（模块与数据流）→ `docs/format.md`（怎么写题）→ `docs/workflow.md`（怎么跑）。
+新手按这个顺序：`README` → `docs/design.md`（为什么测增益）→ `docs/ARCHITECTURE.md`（模块与数据流）→ `docs/format.md`（怎么写题）→ `docs/workflow.md`（怎么跑）。
 
 只想知道「这套东西值不值」，直接看 `reports/`。

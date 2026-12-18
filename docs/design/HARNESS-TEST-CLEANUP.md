@@ -1,5 +1,7 @@
 # harness 单元测试清理（P0-G）
 
+> **2026-12-18 注：本文写于 2026-12-06，测试数（424/426/459 等）与 `harness/tests/` 的删除均为当时快照。** 之后 `tests/test_claude_md_paths.py` 又被恢复，当前 `tests/` 有 31 个 `test_*.py`；现状见 `docs/ARCHITECTURE.md`。
+
 - 仓库：`/workspace/toolkit-opbench`（harness 仓库；**不涉及** tookit-skills）
 - 日期：2026-12-06
 - 范围：`tests/*.py`、测试夹具/数据访问方式、`pytest.ini`；**未改任何 `harness/*.py` 运行时代码**

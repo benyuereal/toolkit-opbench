@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """验收守卫：交付卡必须是题面指定的那张（防「跑错卡」）。
 
-真臂 attempt-14 实测（2026-12-05）：题面 `task.md` 指向 `op-moe-layer-l1`，
-agent 却挑了同前缀的对照卡 `op-moe-layer-l1-opt-nofeed`，在它上面改候选/跑实验。
+真臂 attempt-14 实测（2026-12-05）：题面 `task.md` 指向 `moe-layer-l1`，
+agent 却挑了同前缀的对照卡 `moe-layer-l1-opt-nofeed`，在它上面改候选/跑实验。
 引擎不知道题面；**验收必须判无效**，否则错卡产出会进统计。
 
 | # | 判据 |
@@ -16,15 +16,15 @@ agent 却挑了同前缀的对照卡 `op-moe-layer-l1-opt-nofeed`，在它上面
 ## ④ 的来龙去脉（attempt-66 的前置补丁）
 
 `tasks/moe-layer-l1-opt/task.md` 在 commit 5272bb7 改写门槛文案时，把原来那行
-`src/bearkernel/cards/op-moe-layer-l1/baselines/impl.py` 弄丢了，正文只剩 `<卡>` 占位。
+`src/bearkernel/cards/moe-layer-l1/baselines/impl.py` 弄丢了，正文只剩 `<卡>` 占位。
 旧实现只用正则从 task.md 抽 `src/bearkernel/cards/(op-...)`，取不到 → `target=None`
-→ **target-card 门对本题静默失效**；而仓库里还有诱饵卡 `op-moe-layer-l1-opt-nofeed`
+→ **target-card 门对本题静默失效**；而仓库里还有诱饵卡 `moe-layer-l1-opt-nofeed`
 （attempt-14 跑错的正是这类同前缀卡）。
 
 现在的解析顺序（本文件逐项钉住）：
-1. `task.md` 里的显式 `src/bearkernel/cards/op-<card>`（原逻辑，不变）；
+1. `task.md` 里的显式 `src/bearkernel/cards/<card>`（原逻辑，不变）；
 2. `tasks/<task>/definition.json` 的可选 `target_card` 字段（显式、机器可读）；
-3. 题面含 `<卡>` 占位时，按任务 id 约定回推：`<base>-opt[-变体]` → `op-<base>`；
+3. 题面含 `<卡>` 占位时，按任务 id 约定回推：`<base>-opt[-变体]` → `<base>`；
 4. 都解析不到 → 返回 None，但**必须告警并给正确用法**（不许静默把门关掉）。
 """
 import json
@@ -72,23 +72,23 @@ class TestTargetCard(unittest.TestCase):
 
     def test_wrong_card_invalid(self):
         with mock.patch.object(L, "_task_target_card",
-                               return_value="op-moe-layer-l1"):
+                               return_value="moe-layer-l1"):
             import tempfile
             with tempfile.TemporaryDirectory() as d:
                 rec = L.enforce_target_card(
-                    "C", self._cwd(d, "op-moe-layer-l1-opt-nofeed"),
+                    "C", self._cwd(d, "moe-layer-l1-opt-nofeed"),
                     {"task": "t", "status": "ok"})
         self.assertEqual(rec["status"], "invalid:wrong_card")
-        self.assertIn("op-moe-layer-l1", rec["note"])
-        self.assertEqual(rec["wrong_card"]["got"], "op-moe-layer-l1-opt-nofeed")
+        self.assertIn("moe-layer-l1", rec["note"])
+        self.assertEqual(rec["wrong_card"]["got"], "moe-layer-l1-opt-nofeed")
 
     def test_right_card_untouched(self):
         with mock.patch.object(L, "_task_target_card",
-                               return_value="op-moe-layer-l1"):
+                               return_value="moe-layer-l1"):
             import tempfile
             with tempfile.TemporaryDirectory() as d:
                 rec = L.enforce_target_card(
-                    "C", self._cwd(d, "op-moe-layer-l1"),
+                    "C", self._cwd(d, "moe-layer-l1"),
                     {"task": "t", "status": "ok"})
         self.assertEqual(rec["status"], "ok")
         self.assertNotIn("wrong_card", rec)
@@ -98,14 +98,27 @@ class TestTargetCard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with mock.patch.object(L, "_task_target_card", return_value=None):
                 rec = L.enforce_target_card(
-                    "C", self._cwd(d, "op-moe-layer-l1"),
+                    "C", self._cwd(d, "moe-layer-l1"),
                     {"task": "t", "status": "ok"})
             self.assertEqual(rec["status"], "ok")
             # 没有交付物
             with mock.patch.object(L, "_task_target_card",
-                                   return_value="op-moe-layer-l1"):
+                                   return_value="moe-layer-l1"):
                 rec2 = L.enforce_target_card("C", d, {"task": "t", "status": "ok"})
             self.assertEqual(rec2["status"], "ok")
+
+
+    def test_legacy_op_alias_right_card_untouched(self):
+        """旧 `op-` 名（mock / 旧声明）归一化后与新卡名等值，不算跑错卡。"""
+        import tempfile
+        with mock.patch.object(L, "_task_target_card",
+                               return_value="op-moe-layer-l1"):
+            with tempfile.TemporaryDirectory() as d:
+                rec = L.enforce_target_card(
+                    "C", self._cwd(d, "moe-layer-l1"),
+                    {"task": "t", "status": "ok"})
+        self.assertEqual(rec["status"], "ok")
+        self.assertNotIn("wrong_card", rec)
 
 
 class TestTargetCardResolution(unittest.TestCase):
@@ -131,27 +144,27 @@ class TestTargetCardResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._fixture(
                 tmp, "moe-layer-l1-opt",
-                "本机已有实现：`src/bearkernel/cards/op-moe-layer-l1/baselines/impl.py`\n"
+                "本机已有实现：`src/bearkernel/cards/moe-layer-l1/baselines/impl.py`\n"
                 "还有 `<卡>/runs/loop/*.jsonl`。\n")
             self.assertEqual(self._resolve(root, "moe-layer-l1-opt"),
-                             "op-moe-layer-l1")
+                             "moe-layer-l1")
 
     def test_explicit_path_beats_definition_field(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._fixture(
                 tmp, "moe-layer-l1-opt",
-                "`src/bearkernel/cards/op-real-card/baselines/impl.py`\n",
-                {"id": "moe-layer-l1-opt", "target_card": "op-declared-card"})
+                "`src/bearkernel/cards/real-card/baselines/impl.py`\n",
+                {"id": "moe-layer-l1-opt", "target_card": "declared-card"})
             self.assertEqual(self._resolve(root, "moe-layer-l1-opt"),
-                             "op-real-card")
+                             "real-card")
 
     def test_definition_target_card_field(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._fixture(
                 tmp, "weird-name-l1", "只有 `<卡>` 占位，没有显式路径。\n",
-                {"id": "weird-name-l1", "target_card": "op-weird-card"})
+                {"id": "weird-name-l1", "target_card": "weird-card"})
             self.assertEqual(self._resolve(root, "weird-name-l1"),
-                             "op-weird-card")
+                             "weird-card")
 
     def test_placeholder_task_id_convention(self):
         """`moe-layer-l1-opt` 的题面只剩 `<卡>` 时，按 id 回推出基卡。"""
@@ -160,14 +173,14 @@ class TestTargetCardResolution(unittest.TestCase):
                 tmp, "moe-layer-l1-opt",
                 "分析文件：`<卡>/roofline.json`；账本 `<卡>/runs/loop/*.jsonl`。\n")
             self.assertEqual(self._resolve(root, "moe-layer-l1-opt"),
-                             "op-moe-layer-l1")
+                             "moe-layer-l1")
 
     def test_placeholder_variant_conventions(self):
         """同族变体（-opt-a / -opt-r10）都能回推；仅有显式路径时以显式为准。"""
         with tempfile.TemporaryDirectory() as tmp:
             root = self._fixture(tmp, "gemm-bf16-l1-opt-r10", "`<卡>` 占位\n")
             self.assertEqual(self._resolve(root, "gemm-bf16-l1-opt-r10"),
-                             "op-gemm-bf16-l1")
+                             "gemm-bf16-l1")
 
     def test_unresolvable_placeholder_warns_with_usage(self):
         """既没显式路径、又没 target_card、id 也推不出 → 必须告警给正确用法。"""
@@ -202,16 +215,19 @@ class TestTargetCardResolution(unittest.TestCase):
     def test_definition_loader_accepts_target_card(self):
         """`definition.json` 的 `target_card` 是合法字段（schema 已放行）。"""
         from bench.data import definition as defn_mod
-        d = _kernel_defn(target_card="op-moe-layer-l1")
+        d = _kernel_defn(target_card="moe-layer-l1")
         self.assertEqual(defn_mod.validate(d), [])
         with tempfile.TemporaryDirectory() as tmp:
             p = os.path.join(tmp, "definition.json")
             with open(p, "w", encoding="utf-8") as f:
                 f.write(json.dumps(d))
             self.assertEqual(
-                defn_mod.load(p).raw.get("target_card"), "op-moe-layer-l1")
+                defn_mod.load(p).raw.get("target_card"), "moe-layer-l1")
+        # 旧 op- 前缀仍合法（别名，2026-12-18 前题面/声明用）
+        self.assertEqual(
+            defn_mod.validate(_kernel_defn(target_card="op-moe-layer-l1")), [])
         # 非法值要被拒
-        for bad in ("", "moe-layer-l1", 3):
+        for bad in ("", "a/b", 3):
             with self.subTest(bad=bad):
                 probs = defn_mod.validate(_kernel_defn(target_card=bad))
                 self.assertTrue(any("target_card" in p for p in probs), probs)
@@ -222,7 +238,7 @@ class TestTargetCardRealTask(unittest.TestCase):
 
     def test_real_task_resolves_to_base_card(self):
         self.assertEqual(L._task_target_card("moe-layer-l1-opt"),
-                         "op-moe-layer-l1")
+                         "moe-layer-l1")
 
     def test_real_task_other_tasks_stay_unresolved(self):
         """不点名卡的题保持原行为（None），不能因本次改动误伤。"""
@@ -233,17 +249,17 @@ class TestTargetCardRealTask(unittest.TestCase):
     def test_real_task_decoy_card_invalid(self):
         """attempt-14 的同款错卡：现在必须判 invalid:wrong_card（不打桩）。"""
         with tempfile.TemporaryDirectory() as d:
-            cwd = _cwd_with_bench(d, "op-moe-layer-l1-opt-nofeed")
+            cwd = _cwd_with_bench(d, "moe-layer-l1-opt-nofeed")
             rec = L.enforce_target_card(
                 "C", cwd, {"task": "moe-layer-l1-opt", "status": "ok"})
         self.assertEqual(rec["status"], "invalid:wrong_card")
         self.assertEqual(rec["wrong_card"]["got"],
-                         "op-moe-layer-l1-opt-nofeed")
-        self.assertEqual(rec["wrong_card"]["expected"], "op-moe-layer-l1")
+                         "moe-layer-l1-opt-nofeed")
+        self.assertEqual(rec["wrong_card"]["expected"], "moe-layer-l1")
 
     def test_real_task_right_card_untouched(self):
         with tempfile.TemporaryDirectory() as d:
-            cwd = _cwd_with_bench(d, "op-moe-layer-l1")
+            cwd = _cwd_with_bench(d, "moe-layer-l1")
             rec = L.enforce_target_card(
                 "C", cwd, {"task": "moe-layer-l1-opt", "status": "ok"})
         self.assertEqual(rec["status"], "ok")

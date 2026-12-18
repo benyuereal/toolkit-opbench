@@ -1,5 +1,7 @@
 # 怎么测「skill 有没有用」—— 设计与执行计划
 
+> **状态：2026-11 历史计划稿。** 文中的进度标记（"已就绪 6 道"等）是当时快照；后文提到的 `moe-asm-fmoe-l5` 等旧目录已改名（现行目录 `tasks/l5-asm-fmoe-a8/`，id 仍为 `moe-asm-fmoe-l5`）。现状见 `docs/taxonomy.md`。
+
 > 上一轮的教训：**L1 题测不出 skill 的价值。**
 > gemm / rmsnorm / gating 考的是「接口怎么调、达成率多少」，
 > 裸 agent 自己 `dir()` + 试错就能做对。三臂必然同分，Δ≈0。

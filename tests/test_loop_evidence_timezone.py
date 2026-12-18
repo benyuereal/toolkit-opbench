@@ -162,5 +162,47 @@ class TestLoopEvidenceTimezone(unittest.TestCase):
             self.assertEqual(L._loop_evidence(d, self.STARTED), [])
 
 
+
+def _write_artifacts_ledger(cwd, records, name="20261218.jsonl", card="moe-layer-l1"):
+    """2026-12-18 起引擎真实布局：<cwd>/skill/.artifacts/ledger/<card>/<name>.jsonl。"""
+    d = os.path.join(cwd, "skill", ".artifacts", "ledger", card)
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, name)
+    with open(p, "w", encoding="utf-8") as f:
+        for rec in records:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return p
+
+
+class TestLoopEvidenceArtifactsLedger(unittest.TestCase):
+    """2026-12-18 账本布局（`.artifacts/ledger/<card>/*.jsonl`）也必须被认。"""
+
+    STARTED = "2026-12-06T09:52:28+08:00"
+
+    def test_artifacts_ledger_after_start_counted(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = _write_artifacts_ledger(d, [{"ts": "2026-12-06T01:55:00"}])
+            self.assertEqual(L._loop_evidence(d, self.STARTED), [p])
+
+    def test_artifacts_ledger_old_record_excluded(self):
+        with tempfile.TemporaryDirectory() as d:
+            _write_artifacts_ledger(d, [{"ts": "2026-12-01T00:00:00"}])
+            self.assertEqual(L._loop_evidence(d, self.STARTED), [])
+
+    def test_both_layouts_recognized(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = _write_ledger(d, [{"ts": "2026-12-06T02:00:00"}])
+            new = _write_artifacts_ledger(d, [{"ts": "2026-12-06T02:00:00"}])
+            self.assertEqual(L._loop_evidence(d, self.STARTED), sorted([old, new]))
+
+    def test_enforce_loop_gate_accepts_artifacts_ledger(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = _write_artifacts_ledger(d, [{"ts": "2026-12-06T01:55:00"}])
+            rec = L.enforce_loop_gate("C", True, d, {"status": "ok",
+                                                     "started_at": self.STARTED})
+            self.assertEqual(rec["status"], "ok")
+            self.assertEqual(rec["loop_evidence"], [p])
+
+
 if __name__ == "__main__":
     unittest.main()

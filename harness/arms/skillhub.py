@@ -3,7 +3,7 @@
 ## 与 C 臂的差别只在"给哪套知识"
 
   C → /workspace/toolkit_skills（我们的算子卡知识库）
-  D → /workspace/SkillHub（团队共享的 44 个 Agent Skill）
+  D → /workspace/reference/SkillHub（团队共享的 44 个 Agent Skill）
 
 两者都是**完整知识层**，不是梯度关系（B 臂才是"只有库清单"的中间臂）。
 
@@ -24,7 +24,7 @@ import subprocess
 ARM = "D"
 # 同 C 臂：不换用户就等于能读答案。
 USER = "opb_d"
-SKILLHUB_ROOT = "/workspace/SkillHub"
+SKILLHUB_ROOT = "/workspace/reference/SkillHub"
 LINK_NAME = "skillhub"
 # 副本里的 plugin 根：cwd/skillhub/.claude-plugin/plugin.json + cwd/skillhub/skills/
 PLUGIN_SUBDIR = LINK_NAME

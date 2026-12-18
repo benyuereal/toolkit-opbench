@@ -618,7 +618,7 @@
         <tr><td><code>split</code></td><td><code>public</code> / <code>holdout</code>；<code>workload.split()</code> 要求两者至少各一条。holdout 不出现在题面里，用于防过拟合。</td></tr>
         <tr><td>口径注入</td><td><code>measure_spec.render()</code> 把本题 <code>uuid → axes</code> 表逐字注入三臂 prompt，三臂测同一组形状。</td></tr>
         <tr><td>交付校验</td><td><code>enforce_deliverable_schema()</code> 要求 <code>shapes[].uuid</code> 属于 workload uuid 集合，且档数不少于 workload 行数。</td></tr>
-        <tr><td>引擎映射</td><td>C 臂用 <code>loop.py run --bench-uuid-map 卡内名=题面uuid</code> 把卡内形状名映射到题面 uuid；写成卡内名会被判 schema 不合规。</td></tr>
+        <tr><td>引擎映射</td><td>交付的 <code>shapes[].uuid</code> 必须是题面 workload uuid；写成卡内名会被判 schema 不合规。<code>--bench-uuid-map</code> 参数在当前仓库不存在（2026-12-18 grep 0 命中）。</td></tr>
       </tbody>
     </table>
 
@@ -628,8 +628,8 @@
       <tbody>
         <tr><td>A</td><td><code>arms/a.py</code> · opb_a</td><td>只有 task.md</td><td>裸 CC 基线；USER 触发仓库外 cwd 隔离</td></tr>
         <tr><td>B</td><td><code>arms/b.py</code> · 当前用户</td><td>libraries-registry.yaml 副本</td><td>“只知道有哪些库”的中间臂，无 USER</td></tr>
-        <tr><td>C</td><td><code>arms/c.py</code> · opb_c</td><td>toolkit_skills 副本 + settings.local.json + CLAUDE.md</td><td>plugin 根 skill/Plugins/ops；可触发 loop / engine 门</td></tr>
-        <tr><td>D</td><td><code>arms/skillhub.py</code> · opb_d</td><td>SkillHub 副本 + 生成的 plugin.json + CLAUDE.md</td><td>plugin 根 skillhub；three-way.yaml 用 A/C/D</td></tr>
+        <tr><td>C</td><td><code>arms/c.py</code> · opb_c</td><td>tookit-skills 副本（skill/）+ settings.local.json + CLAUDE.md</td><td>plugin 根 skill/src/bearkernel；可触发 loop / engine 门</td></tr>
+        <tr><td>D</td><td><code>arms/skillhub.py</code> · opb_d</td><td>SkillHub 副本 + 生成的 plugin.json + CLAUDE.md</td><td>plugin 根 skillhub；根路径 /workspace/SkillHub（2026-12-18 不存在 → D 当前不可跑）</td></tr>
       </tbody>
     </table>
   </section>

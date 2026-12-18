@@ -39,9 +39,13 @@ import os
 #:   1) 迁移期新旧布局并存时都能跑（真臂在不同 commit 上验证）；
 #:   2) 下次目录调整只需在表里加一行，不必再改逻辑。
 _UPSTREAM_CANDIDATES = (
-    # 新布局（current）
-    "/workspace/toolkit_skills/src/bearkernel/skills/op-roofline/constants.yaml",
+    # 当前布局（2026-12-07 后）：tookit-skills 的 skill 目录去掉了 `op-` 前缀，
+    # roofline skill 现在叫 `roofline/`（18 张卡同批改名）。两个根都列：
+    # tookit-skills 是实体目录，toolkit_skills 是指向它的符号链接（迁移期并存）。
+    "/workspace/tookit-skills/src/bearkernel/skills/roofline/constants.yaml",
+    "/workspace/toolkit_skills/src/bearkernel/skills/roofline/constants.yaml",
     # 旧布局（迁移前；保留以兼容旧 commit 上的真臂验证）
+    "/workspace/toolkit_skills/src/bearkernel/skills/op-roofline/constants.yaml",
     "/workspace/toolkit_skills/Plugins/ops/skills/op-roofline/constants.yaml",
 )
 

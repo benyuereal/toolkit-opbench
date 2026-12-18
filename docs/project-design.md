@@ -1,5 +1,7 @@
 # toolkit-opbench · 项目设计（待审）
 
+> **状态：2026-11 历史设计稿（已过时，仅作决策记录）。** 下文 `arms/`、`scorer/` 目录、39 题旧清单、9 家族旧命名（kv / head-sample）均已被现行结构取代；现状见 `docs/ARCHITECTURE.md` 与 `docs/taxonomy.md`（2026-12-18 实扫：39 题 = 29 kernel + 10 judgment）。不要按本文路径找文件。
+
 > 目标：**测增益，不跑分。** 同等预算下，带 skill 的 agent 比裸 Claude Code 好多少。
 > 允许结论是「没更好」——那就该砍文档，而不是继续加。
 
